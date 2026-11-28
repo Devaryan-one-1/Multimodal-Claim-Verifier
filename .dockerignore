@@ -19,5 +19,6 @@ app/ui/**
 !scripts/beta_status.py
 !deploy/
 !deploy/*.py
+!deploy/build-openssl.sh
 !supabase/
 !supabase/storage_schema.sql

@@ -7,14 +7,46 @@ import json
 import os
 from pathlib import Path
 import platform
+import shutil
+import socket
+import ssl
 import sqlite3
+import subprocess
 import sys
 import tempfile
 import zlib
+from concurrent.futures import ThreadPoolExecutor
 from unittest.mock import MagicMock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]/"app"))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+
+def check_cloud_tls():
+    """Verify TLS with an ephemeral trusted peer over a local socket pair."""
+    with tempfile.TemporaryDirectory() as folder:
+        key, cert = (str(Path(folder) / name) for name in ("key.pem", "cert.pem"))
+        subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-noenc",
+                        "-days", "1", "-subj", "/CN=fixture.invalid",
+                        "-addext", "subjectAltName=DNS:fixture.invalid",
+                        "-keyout", key, "-out", cert], check=True, capture_output=True)
+        server = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        server.load_cert_chain(cert, key)
+        client = ssl.create_default_context(cafile=cert)
+        left, right = socket.socketpair()
+        with left, right, ThreadPoolExecutor(max_workers=1) as executor:
+            left.settimeout(5)
+            right.settimeout(5)
+
+            def serve():
+                with server.wrap_socket(left, server_side=True) as connection:
+                    connection.sendall(b"V")
+
+            serving = executor.submit(serve)
+            with client.wrap_socket(right, server_hostname="fixture.invalid") as connection:
+                assert connection.recv(1) == b"V"
+            serving.result()
+        print("Verified local TLS handshake with", ssl.OPENSSL_VERSION)
 
 
 def check_cloud_vectors():
@@ -126,6 +158,9 @@ def main():
     if mode == "cloud":
         from deploy.runtime_hardening import check_runtime
         assert os.geteuid() == 10001
+        for tool in ("mount", "umount", "nsenter"):
+            assert shutil.which(tool) is None, f"Cloud runtime still exposes {tool}"
+        check_cloud_tls()
         print("Customer runtime hardening:", json.dumps(check_runtime()))
     else:
         # The separate local/migration environment intentionally keeps its installer.
