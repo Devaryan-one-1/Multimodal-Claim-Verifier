@@ -41,6 +41,10 @@ mv /work/changelog debian/changelog
 mkdir /work/test-source
 tar --exclude='./www' --exclude='./debian' --exclude='./.pc' -cf /work/test-source.tar .
 tar -xf /work/test-source.tar -C /work/test-source
+# Debian links its CLI against a separately configured shared library. The
+# upstream recovery tests expect the CLI's own compile options (including
+# DBPAGE) to apply to its SQLite core. Restore that one test-tree rule.
+(cd /work/test-source && patch --batch --fuzz=0 -R -p1 < "$OLDPWD/debian/patches/32-dynamic_link.patch")
 DEB_BUILD_OPTIONS='parallel=2' dpkg-buildpackage -B -us -uc
 
 # Check the generated FTS5 translation unit and the session object used by
@@ -64,5 +68,11 @@ mkdir /work/regression
 chown verifier:verifier /work/regression
 cd /work/regression
 runuser -u verifier -- /work/test-source/configure --enable-fts5 --enable-session
-runuser -u verifier -- make -j2 testfixture sqlite3 sqldiff sqlite3_analyzer
-runuser -u verifier -- make tcltest
+runuser -u verifier -- make -j2 testprogs
+if ! runuser -u verifier -- make tcltest fuzztest > /work/regression.log 2>&1; then
+    grep -E 'Error:|errors out of|Failures on these tests' /work/regression.log | tail -40
+    tail -40 /work/regression.log
+    exit 1
+fi
+grep 'errors out of' /work/regression.log
+tail -5 /work/regression.log
