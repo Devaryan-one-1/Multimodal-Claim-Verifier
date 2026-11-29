@@ -22,6 +22,24 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]/"app"))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 
+def check_sqlite_backport():
+    # Compare the library mapped by this Python process to the packaged ELF.
+    receipt = Path("/usr/share/doc/libsqlite3-0/verifier-library.sha256")
+    expected, filename = receipt.read_text().strip().split(maxsplit=1)
+    library = Path(filename).resolve(strict=True)
+    with sqlite3.connect(":memory:") as db:
+        version, fts5, session = db.execute(
+            "SELECT sqlite_version(), sqlite_compileoption_used('ENABLE_FTS5'), "
+            "sqlite_compileoption_used('ENABLE_SESSION')"
+        ).fetchone()
+    assert (version, fts5, session) == ("3.46.1", 1, 1)
+    mapped = {line.split(maxsplit=5)[5] for line in Path("/proc/self/maps").read_text().splitlines()
+              if len(line.split(maxsplit=5)) == 6 and "/libsqlite3.so." in line}
+    assert mapped == {str(library)}, f"Unexpected SQLite mappings: {mapped}"
+    assert hashlib.sha256(library.read_bytes()).hexdigest() == expected
+    print(f"Python loaded SQLite {version} with FTS5 and SESSION: {library} sha256={expected}")
+
+
 def check_cloud_tls():
     """Verify TLS with an ephemeral trusted peer over a local socket pair."""
     with tempfile.TemporaryDirectory() as folder:
@@ -136,6 +154,7 @@ def main():
         image.save(output, format="PNG")
         assert output.getvalue().startswith(b"\x89PNG\r\n\x1a\n")
 
+    check_sqlite_backport()
     if mode == "cloud":
         assert find_spec("chromadb") is None
         try:

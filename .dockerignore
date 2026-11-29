@@ -20,5 +20,8 @@ app/ui/**
 !deploy/
 !deploy/*.py
 !deploy/build-openssl.sh
+!deploy/build-sqlite.sh
+!deploy/sqlite-backports/
+!deploy/sqlite-backports/*.patch
 !supabase/
 !supabase/storage_schema.sql

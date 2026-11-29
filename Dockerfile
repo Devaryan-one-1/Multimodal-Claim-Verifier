@@ -21,7 +21,17 @@ ADD --checksum=sha256:74b089fc3cb3e4bd169e87bc61bbed57a1d2524edcfc5b9fc1c5870b93
 COPY deploy/build-openssl.sh /usr/local/src/build-openssl.sh
 RUN sh /usr/local/src/build-openssl.sh
 
+FROM os-base AS sqlite-builder
+COPY deploy/sqlite-backports/ /patches/
+COPY deploy/build-sqlite.sh /usr/local/src/build-sqlite.sh
+RUN sh /usr/local/src/build-sqlite.sh
+
 FROM os-base AS runtime
+RUN --mount=type=bind,from=sqlite-builder,source=/out,target=/run/sqlite-build \
+    dpkg -i /run/sqlite-build/libsqlite3-0_*.deb \
+    && install -D -m 0644 /run/sqlite-build/library.sha256 /usr/share/doc/libsqlite3-0/verifier-library.sha256 \
+    && sha256sum -c /usr/share/doc/libsqlite3-0/verifier-library.sha256 \
+    && apt-get check
 COPY requirements-production.txt /app/requirements-production.txt
 RUN python -m pip install --no-cache-dir --upgrade pip==26.3 \
     && python -m pip install --no-cache-dir --index-url https://download.pytorch.org/whl/cpu torch==2.14.0 \
