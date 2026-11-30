@@ -27,6 +27,9 @@ COPY deploy/build-sqlite.sh /usr/local/src/build-sqlite.sh
 RUN sh /usr/local/src/build-sqlite.sh
 
 FROM os-base AS runtime
+# CVE-2025-69720 affects the infocmp utility. Keep the terminfo database and libraries.
+RUN printf '%s\n' 'path-exclude=/usr/bin/infocmp' > /etc/dpkg/dpkg.cfg.d/verifier-ncurses \
+    && rm -f /usr/bin/infocmp
 RUN --mount=type=bind,from=sqlite-builder,source=/out,target=/run/sqlite-build \
     dpkg -i /run/sqlite-build/libsqlite3-0_*.deb \
     && install -D -m 0644 /run/sqlite-build/library.sha256 /usr/share/doc/libsqlite3-0/verifier-library.sha256 \

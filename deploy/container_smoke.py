@@ -1,6 +1,7 @@
 """Real Linux image checks with public fixture data and no network/provider calls."""
 from importlib.metadata import version, distribution, PackageNotFoundError
 from importlib.util import find_spec
+import curses
 import hashlib
 import io
 import json
@@ -154,6 +155,10 @@ def main():
         image.save(output, format="PNG")
         assert output.getvalue().startswith(b"\x89PNG\r\n\x1a\n")
 
+    assert not os.path.lexists("/usr/bin/infocmp") and shutil.which("infocmp") is None
+    curses.setupterm(term="xterm-256color", fd=sys.stdout.fileno())
+    assert curses.tigetnum("colors") >= 256 and curses.tigetstr("cup")
+    print(f"{mode} image: infocmp absent; xterm-256color and cursor addressing available")
     check_sqlite_backport()
     if mode == "cloud":
         assert find_spec("chromadb") is None
