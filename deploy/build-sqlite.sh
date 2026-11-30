@@ -67,7 +67,11 @@ cp "$pkg" /out/
 mkdir /work/regression
 chown verifier:verifier /work/regression
 cd /work/regression
-runuser -u verifier -- /work/test-source/configure --enable-fts5 --enable-session
+# io-5.5 asserts upstream's 8 KiB default-page ceiling. Debian raises the
+# production ceiling to 32 KiB. values-11 uses FTS3 when FTS5 is enabled.
+runuser -u verifier -- /work/test-source/configure \
+    CFLAGS='-O2 -DSQLITE_MAX_DEFAULT_PAGE_SIZE=8192' \
+    --enable-fts4 --enable-fts5 --enable-session
 runuser -u verifier -- make -j2 testprogs
 if ! runuser -u verifier -- make tcltest fuzztest > /work/regression.log 2>&1; then
     grep -E 'Error:|errors out of|Failures on these tests' /work/regression.log | tail -40
