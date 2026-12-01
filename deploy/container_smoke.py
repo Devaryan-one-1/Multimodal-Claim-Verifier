@@ -1,7 +1,6 @@
 """Real Linux image checks with public fixture data and no network/provider calls."""
 from importlib.metadata import version, distribution, PackageNotFoundError
 from importlib.util import find_spec
-import curses
 import hashlib
 import io
 import json
@@ -120,6 +119,9 @@ def check_local_vectors():
 
 
 def main():
+    # Only the Linux image probe needs the platform-specific curses module.
+    import curses
+
     mode = sys.argv[1] if len(sys.argv) == 2 else "local"
     if mode not in {"cloud", "local"}:
         raise SystemExit("Choose cloud or local smoke checks.")
