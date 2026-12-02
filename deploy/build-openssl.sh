@@ -48,7 +48,9 @@ local_version="$version+verifier1"
     cat debian/changelog
 } > /work/changelog
 mv /work/changelog debian/changelog
-DEB_BUILD_OPTIONS='parallel=2 terse' dpkg-buildpackage -B -us -uc
+jobs=$(nproc)
+if [ "$jobs" -gt 4 ]; then jobs=4; fi
+DEB_BUILD_OPTIONS="parallel=$jobs terse" dpkg-buildpackage -B -us -uc
 arch=$(dpkg --print-architecture)
 while read -r package; do
     cp "/work/${package}_${local_version}_${arch}.deb" /out/

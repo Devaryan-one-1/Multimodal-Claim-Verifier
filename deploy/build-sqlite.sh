@@ -3,6 +3,28 @@
 # extension. Apply the fixes before packaging, then test the same source tree.
 set -eu
 export LC_ALL=C.UTF-8 DEBIAN_FRONTEND=noninteractive
+
+if [ "${1:-}" = test ]; then
+    # Run the upstream Tcl suite as non-root against the clean, patched source.
+    mkdir /work/regression
+    chown verifier:verifier /work/regression
+    cd /work/regression
+    # io-5.5 expects an 8 KiB ceiling, and values-11 needs FTS3 with FTS5.
+    runuser -u verifier -- /work/test-source/configure \
+        CFLAGS='-O2 -DSQLITE_MAX_DEFAULT_PAGE_SIZE=8192' \
+        --enable-fts4 --enable-fts5 --enable-session
+    runuser -u verifier -- make -j2 testprogs
+    if ! runuser -u verifier -- make tcltest fuzztest > /work/regression.log 2>&1; then
+        grep -E 'Error:|errors out of|Failures on these tests' /work/regression.log | tail -40
+        tail -40 /work/regression.log
+        exit 1
+    fi
+    grep 'errors out of' /work/regression.log
+    tail -5 /work/regression.log
+    touch /out/regression-passed
+    exit 0
+fi
+
 version=$(dpkg-query -W -f='${source:Version}' libsqlite3-0)
 case "$version" in
     3.46.1-*) ;;
@@ -61,22 +83,3 @@ test -f "$library"
 hash=$(sha256sum "$library" | cut -d ' ' -f 1)
 printf '%s  %s\n' "$hash" "${library#/work/package}" > /out/library.sha256
 cp "$pkg" /out/
-
-# The upstream Tcl suite tests filesystem permissions and must run non-root.
-# Use a clean build directory with the upstream test configuration.
-mkdir /work/regression
-chown verifier:verifier /work/regression
-cd /work/regression
-# io-5.5 asserts upstream's 8 KiB default-page ceiling. Debian raises the
-# production ceiling to 32 KiB. values-11 uses FTS3 when FTS5 is enabled.
-runuser -u verifier -- /work/test-source/configure \
-    CFLAGS='-O2 -DSQLITE_MAX_DEFAULT_PAGE_SIZE=8192' \
-    --enable-fts4 --enable-fts5 --enable-session
-runuser -u verifier -- make -j2 testprogs
-if ! runuser -u verifier -- make tcltest fuzztest > /work/regression.log 2>&1; then
-    grep -E 'Error:|errors out of|Failures on these tests' /work/regression.log | tail -40
-    tail -40 /work/regression.log
-    exit 1
-fi
-grep 'errors out of' /work/regression.log
-tail -5 /work/regression.log

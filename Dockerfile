@@ -19,12 +19,19 @@ FROM os-base AS openssl-builder
 ADD --checksum=sha256:2e24213ed33ee71044e15a5639c0a97cfbccf72514b26e6f7a707aa69af84bea https://github.com/openssl/openssl/commit/f3acb0a3328046741479482c51cec815839e1b05.diff /patches/CVE-2026-124709.diff
 ADD --checksum=sha256:74b089fc3cb3e4bd169e87bc61bbed57a1d2524edcfc5b9fc1c5870b933f60d0 https://github.com/openssl/openssl/commit/734c6cd7444bdbf589bfec917e47598c1b21ddd3.diff /patches/CVE-2026-107494.diff
 COPY deploy/build-openssl.sh /usr/local/src/build-openssl.sh
-RUN sh /usr/local/src/build-openssl.sh
+RUN sh /usr/local/src/build-openssl.sh > /tmp/openssl-build.log 2>&1 \
+    || { failure=$?; tail -80 /tmp/openssl-build.log; exit "$failure"; }
 
 FROM os-base AS sqlite-builder
 COPY deploy/sqlite-backports/ /patches/
 COPY deploy/build-sqlite.sh /usr/local/src/build-sqlite.sh
-RUN sh /usr/local/src/build-sqlite.sh
+RUN sh /usr/local/src/build-sqlite.sh > /tmp/sqlite-build.log 2>&1 \
+    || { failure=$?; tail -80 /tmp/sqlite-build.log; exit "$failure"; }
+
+# The release installs the patched package from sqlite-builder. CI separately
+# compiles the upstream test harness against that same patched source tree.
+FROM sqlite-builder AS sqlite-regression
+RUN sh /usr/local/src/build-sqlite.sh test
 
 FROM os-base AS runtime
 # CVE-2025-69720 affects the infocmp utility. Keep the terminfo database and libraries.
@@ -105,6 +112,7 @@ USER 10001:10001
 
 FROM cloud-runtime AS security-audit
 USER root
+COPY --from=sqlite-regression /out/regression-passed /tmp/sqlite-regression-passed
 # Installer/audit tooling lives only in this separate build target.
 RUN python -m venv /opt/verifier-audit \
     && /opt/verifier-audit/bin/python -m pip install --no-cache-dir --upgrade pip==26.3 \
