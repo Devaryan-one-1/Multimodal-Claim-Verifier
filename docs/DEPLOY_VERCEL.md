@@ -1,6 +1,35 @@
 # Personal Vercel trial
 
-Prepared 9 November 2026. Nothing has been linked, pushed, deployed or activated.
+## Vercel Preview
+
+Use the repository root and the Container framework preset. The default (last)
+Docker stage is `release` for both Preview and Production. It starts the
+customer web UI and checks at build time that the packaged LangGraph review
+compiles and its Postgres saver imports offline. Local Compose uses
+`local-release`, with Chroma and SQLite checkpoint support.
+
+In Vercel's **Preview** environment, set `PORT=8501` in project settings for
+routing. Use a separate staging Supabase project for Auth, private files,
+Postgres and 768-dimensional pgvector storage. Configure its `SUPABASE_URL`,
+`SUPABASE_PUBLISHABLE_KEY`, `SUPABASE_SECRET_KEY`, session-pooler
+`CUSTOMER_DATABASE_URL`, stable staging `CUSTOMER_KEY_ENCRYPTION_KEY`, Google
+embedding key and support contact. The image supplies `CUSTOMER_STORAGE=supabase`,
+`BETA_PRODUCTION=1` and the 4 MB upload limit. Set a stable HTTPS
+`SUPABASE_SITE_URL` or enable Vercel system environment variables so startup
+can use the current Preview's `VERCEL_URL`. Allow the corresponding redirect
+in staging Supabase Auth. Keep environment files outside the build context.
+
+Vercel Daemons currently run only in Production. For a working Preview queue,
+install the storage and checkpoint schemas in the staging project and run one
+separate worker from the same release revision. Give it the same staging
+settings, an explicit HTTPS site URL and `CUSTOMER_REVIEW_RUNNER=langgraph`.
+Check its heartbeat and complete a fixture review. The web health endpoint
+alone cannot verify the worker. [Vercel container routing](https://vercel.com/docs/functions/runtimes/container)
+· [Vercel Daemons](https://vercel.com/docs/daemons)
+· [Worker setup](LANGGRAPH_PROTOTYPE.md#enable-langgraph-on-a-supabase-worker)
+
+## Production trial
+
 Use this for a personal, non-commercial trial on Hobby. Commercial use needs an
 eligible plan/host ([Hobby terms](https://vercel.com/docs/plans/hobby)).
 

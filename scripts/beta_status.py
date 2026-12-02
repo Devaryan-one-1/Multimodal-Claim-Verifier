@@ -9,6 +9,9 @@ import time
 
 PROJECT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(PROJECT / "app"))
+from pilot.job_timing import job_timeout_seconds
+
+PROGRESS_GRACE_SECONDS = 30
 
 
 @contextmanager
@@ -27,6 +30,7 @@ def connection():
 
 def snapshot(c, now=None):
     now = time.time() if now is None else now
+    timeout_seconds = job_timeout_seconds(os.environ)
     if os.getenv("CUSTOMER_STORAGE", "local").lower() == "supabase":
         from pilot.cloud_db import worker_heartbeat_age
         age = worker_heartbeat_age(c)
@@ -37,14 +41,14 @@ def snapshot(c, now=None):
         age = None
     counts = {row[0]: row[1] for row in c.execute("SELECT status,COUNT(*) FROM jobs GROUP BY status").fetchall()}
     queued = c.execute("SELECT MIN(created) FROM jobs WHERE status='queued'").fetchone()[0]
-    running = c.execute("SELECT MIN(updated) FROM jobs WHERE status='running'").fetchone()[0]
+    oldest_progress = c.execute("SELECT MIN(updated) FROM jobs WHERE status='running'").fetchone()[0]
     recent = c.execute("SELECT COUNT(*) FROM jobs WHERE status IN ('failed','paused') AND updated>=?", (now-86400,)).fetchone()[0]
     warnings = []
     if age is None or not 0 <= age < 15:
         warnings.append("worker_unavailable")
     if queued is not None and now-queued > 300:
         warnings.append("queue_wait_over_5_minutes")
-    if running is not None and now-running > int(os.getenv("CUSTOMER_JOB_TIMEOUT_SECONDS", "1800"))+30:
+    if oldest_progress is not None and now - oldest_progress > timeout_seconds + PROGRESS_GRACE_SECONDS:
         warnings.append("running_job_without_recent_progress")
     if recent:
         warnings.append("failed_or_paused_jobs_in_last_24_hours")

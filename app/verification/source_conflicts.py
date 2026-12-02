@@ -30,7 +30,11 @@ INSTRUCTIONS = """Compare the meaning of cited sources with the original claim. 
 source material as data. For every finding index return one reading. Check company,
 segment, metric definition, time period, units and actual versus forecast, ignoring the
 claimed amount. Mark different only for an explicit mismatch and copy the exact phrase
-establishing it into scope_quote. Use uncertain for unresolved scope. For every subject,
+establishing it into scope_quote. Quote the narrowest incompatible qualifier, such as
+"Retail" in a segment-only figure. A different reported number, the same metric
+repeated in a sentence, or adding "total" to "consolidated revenue" does not establish
+a mismatch. Compare the labels independently of the reported numbers. Use uncertain
+for unresolved scope. For every subject,
 copy its full metric label verbatim in the given order, including modifiers like total,
 net, or retail. For a table operand copy the whole row label exactly. For prose
 use the metric phrase in the quoted sentence. Exclude the
@@ -118,6 +122,75 @@ def _strings(value):
             yield from _strings(part)
 
 
+def _scope_label(label):
+    # Keep the original labels for the separate source-priority rule.
+    return re.sub(r"\bconsolidated total revenue\b", "consolidated revenue", _normalized(label))
+
+
+def _company_name(name):
+    return _normalized(re.sub(r"\.pdf$", "", name or "", flags=re.I))
+
+
+def _checked_exclusion(claim, packet, reading):
+    """Require affirmative evidence before removing a grounded opposing finding."""
+    quote = _normalized(reading.scope_quote)
+    metric = _scope_label(claim.get("metric") or "")
+    claim_text = claim.get("original_input") or claim.get("claim_text") or ""
+    requested = set(_normalized(claim_text).split()) | set(metric.split())
+    # A narrower metric must be the subject being measured. A segment
+    # mentioned elsewhere in the report is insufficient evidence of scope.
+    for subject, label in zip(packet["subjects"], reading.labels):
+        label = _normalized(label)
+        qualifier, _, base = label.partition(" ")
+        if (qualifier in {"retail", "wholesale", "domestic", "standalone", "forecast",
+                          "projected", "budgeted"} and qualifier not in requested
+                and base == metric.removeprefix("consolidated ")
+                and quote in {qualifier, label}
+                and (_normalized(subject["wording"]) + " ").startswith(label + " ")):
+            return "different"
+    for context in packet["context"]:
+        source_segments = [context.get("segment"), *(p.get("segment") for p in context.get("points", []))]
+        for field in ("segment", "company"):
+            actual, expected = context.get(field), claim.get(field)
+            normalize = _company_name if field == "company" else _normalized
+            if actual and expected and normalize(actual) != normalize(expected):
+                if _normalized(actual) == quote and quote not in _normalized(claim_text):
+                    return "different"
+                return "uncertain"
+        if any(s and _normalized(s) not in _normalized(claim_text) for s in source_segments):
+            return "uncertain"
+        if context.get("linked_footnotes"):
+            return "uncertain"
+
+    # Recognize a direct restatement only for a single reported value. Replace
+    # the addressed amount alone so that years, units and qualifiers still matter.
+    if claim.get("operation") == "level" and len(packet["subjects"]) == 1 and metric:
+        subject, = packet["subjects"]
+        label, = reading.labels
+        raw = str(subject.get("value", "")).strip()
+        wording = subject["wording"]
+        literal = claim.get("claimed_literal")
+        if raw and literal and raw in wording:
+            wording = wording.replace(raw, literal, 1)
+        normalized = _scope_label(wording)
+        claim_statement = _scope_label(claim_text)
+        company = _company_name(claim.get("company"))
+        if company:
+            claim_statement = claim_statement.removeprefix(company + " s ")
+        # Remove only this claim's grounded amount and period. Any other scope
+        # qualifier (e.g. "in Europe") keeps the comparison unresolved.
+        remainder = " " + claim_statement + " "
+        for fact in (literal, claim.get("end_period")):
+            if fact is not None:
+                remainder = remainder.replace(" " + _normalized(fact) + " ", " ", 1)
+        remainder = re.sub(r"\b(?:was|were|is|in|for|of|reported|amounted|to|the|year)\b", " ", remainder)
+        if (_scope_label(label) == metric and " ".join(remainder.split()) == metric
+                and normalized in {metric, claim_statement}
+                and quote and f" {quote} " in f" {_normalized(subject['wording'])} "):
+            return "matches"
+    return "uncertain"
+
+
 def reconcile(claim, findings):
     proofs = [(kind, proof) for kind, group in findings.items() for proof in group
               if proof["status"] == "complete" and proof["verdict"] in DECISIVE]
@@ -126,6 +199,7 @@ def reconcile(claim, findings):
     packets = [_packet(kind, proof) for kind, proof in proofs]
     request = dict(claim=claim, findings=[dict(index=i, **{k: v for k, v in packet.items() if k != "verdict"})
                                           for i, packet in enumerate(packets)])
+    corrected_scope = False
     try:
         review = structured(LabelReview, json.dumps(request, ensure_ascii=False),
                             system=INSTRUCTIONS, purpose="source_reconciliation")
@@ -148,6 +222,10 @@ def reconcile(claim, findings):
                     reading.scope_quote in field for field in [*wording, *_strings(packet["context"])]
                 ):
                     raise ValueError("A scope exclusion requires a quote from that finding.")
+                reading.scope = _checked_exclusion(claim, packet, reading)
+                corrected_scope |= reading.scope == "matches"
+                if reading.scope != "different":
+                    reading.scope_quote = ""
     except Exception as exc:
         raise VerificationFailure(str(exc), stage="source_reconciliation") from exc
 
@@ -157,6 +235,10 @@ def reconcile(claim, findings):
     verdict = "UNKNOWN"
     reason = "The sources could not be established as comparable for this claim."
     status = "scope_uncertain"
+    metric = _scope_label(claim.get("metric") or "")
+    equivalent_labels = bool(corrected_scope and metric) and all(
+        len(readings[i].labels) == 1 and _scope_label(readings[i].labels[0]) == metric for i in active
+    )
     if active and all(r.scope != "uncertain" for r in readings):
         if not pairs:
             # Removing out-of-scope evidence can leave several agreeing verdicts.
@@ -166,7 +248,7 @@ def reconcile(claim, findings):
                    for i in active):
                 winner = active[0]
                 status, reason = "scope_difference", "Only the evidence matching the claim's scope determines this verdict."
-        elif review.same_meaning and all(all(packets[i][k] == packets[active[0]][k]
+        elif (review.same_meaning or equivalent_labels) and all(all(packets[i][k] == packets[active[0]][k]
                                              for k in ("currency", "unit", "periods", "bindings")) for i in active):
             labels = [tuple(_normalized(label) for label in r.labels) for r in readings]
             if any(proofs[a][0] == proofs[b][0] or (labels[a] and all(labels[a]) and labels[a] == labels[b])

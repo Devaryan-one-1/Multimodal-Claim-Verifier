@@ -89,6 +89,20 @@ class CloudStartupTests(unittest.TestCase):
             self.assertRaises(SystemExit, entrypoint.main)
             launch.assert_not_called()
 
+    def test_preview_auth_origin_is_set_before_preflight(self):
+        for environment, explicit, host, expected in (
+            ("preview", "", "branch-123.vercel.app", "https://branch-123.vercel.app"),
+            ("preview", "https://preview.example.org", "branch-123.vercel.app", "https://preview.example.org"),
+            ("preview", "", "invalid.example/path", ""),
+            ("production", "", "production.vercel.app", ""),
+        ):
+            settings = {"VERCEL_ENV": environment, "SUPABASE_SITE_URL": explicit, "VERCEL_URL": host}
+            with self.subTest(settings=settings), patch.dict(os.environ, settings), \
+                    patch.object(sys, "argv", ["entrypoint.py", "web"]), \
+                    patch.object(entrypoint, "check", side_effect=lambda: self.assertEqual(
+                        os.environ["SUPABASE_SITE_URL"], expected)), patch.object(entrypoint.os, "execv"):
+                entrypoint.main()
+
 
 class UploadLimitTests(unittest.TestCase):
     def test_four_mb_cap_rejects_oversize_before_parsing_or_saving_pdf(self):
@@ -138,7 +152,8 @@ class PackageAndLaunchContractTests(unittest.TestCase):
         self.assertIn("chromadb==", local)
         self.assertIn("FROM runtime AS local-release", docker)
         self.assertIn("FROM runtime AS cloud-runtime", docker)
-        self.assertTrue(docker.rstrip().endswith("FROM cloud-runtime AS release"))
+        self.assertEqual([line for line in docker.splitlines() if line.startswith("FROM ")][-1],
+                         "FROM cloud-runtime AS release")
         self.assertNotIn("pip install", docker.split("FROM runtime AS cloud-runtime")[1].split("FROM cloud-runtime AS security-audit")[0])
 
     def test_worker_starts_disabled_and_uses_supervisor_entrypoint(self):

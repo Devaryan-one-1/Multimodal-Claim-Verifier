@@ -11,6 +11,8 @@ import sqlite3
 import tempfile
 from urllib.parse import urlparse
 
+from app.pilot.job_timing import job_timeout_seconds
+
 
 CLOUD_ONLY_MARKER = Path(__file__).with_name("cloud-only")
 
@@ -61,12 +63,16 @@ def configuration_errors(env, *, cloud_only=False):
     for name, default in {"CUSTOMER_MAX_UPLOAD_MB": "10", "CUSTOMER_MAX_PAGES": "500",
                           "CUSTOMER_MAX_DOCUMENTS": "30", "CUSTOMER_JOBS_PER_DAY": "100",
                           "CUSTOMER_MAX_PAGE_PIXELS": "25000000", "CUSTOMER_MAX_RENDER_DIMENSION": "10000",
-                          "CUSTOMER_JOB_TIMEOUT_SECONDS": "1800", "GEMINI_EMBEDDING_DIMENSIONS": "768"}.items():
+                          "GEMINI_EMBEDDING_DIMENSIONS": "768"}.items():
         try:
             if int(env.get(name, default)) <= 0:
                 raise ValueError()
         except ValueError:
             errors.append(name+" must be a positive integer.")
+    try:
+        job_timeout_seconds(env)
+    except ValueError as exc:
+        errors.append(str(exc))
     return errors
 
 

@@ -10,10 +10,12 @@ from pydantic import BaseModel, Field
 
 from services.model_gateway import structured, capture_calls
 from services.verification_errors import VerificationFailure, quota_pause
-from verification.number_parser import parse_number
+from verification.number_parser import CURRENCY, parse_number
 from verification.reporting_periods import explicit_dates, explicit_period, explicit_quarters
 from verification.claim_integrity import source_quantity_matches
 from verification.financial_calculations import percentage_growth, absolute_change, margin, ratio, cagr, percentage_point_change
+
+CHART_REFRESH_REASON = "A relevant chart lacks a reliable metric label or currency. Refresh its chart evidence."
 
 NUMBER_PATTERN = re.compile(r"(?<!\w)(?:USD|EUR|GBP|CAD|AUD|JPY|CNY|CHF|INR)?\s*[€£$]?\(?[−-]?\d[\d,]*(?:\.\d+)?\)?\s*(?:%|billion|million|thousand|trillion|bn|[BMTK])?(?!\w)", re.I)
 
@@ -431,7 +433,87 @@ def _chart_period(fact, item):
     return category
 
 
-def _value(pc, operand, item):
+def _chart_unit_context(item, fact, raw):
+    point_unit = str(fact.get("unit") or "").strip()
+    axis = item.get("y_axis") or {}
+    chart_units = [str(item.get("unit") or item.get("units") or "")]
+    if isinstance(axis, dict):
+        chart_units.extend(str(axis.get(key) or "") for key in ("unit", "label"))
+    if re.search(r"%|\b(?:percent|percentage)\b", f"{raw} {point_unit}", re.I):
+        return point_unit or "%"
+
+    def currencies(value):
+        codes = {code.upper() for code in re.findall(rf"\b({CURRENCY})\b", value, re.I)}
+        if re.search(r"\bu\.?s\.?\s+dollars?\b", value, re.I):
+            codes.add("USD")
+        if "€" in value:
+            codes.add("EUR")
+        if "£" in value:
+            codes.add("GBP")
+        return codes
+
+    scale = r"\(?\s*(?:thousands?|millions?|billions?|trillions?)\s*\)?"
+    if point_unit and not currencies(point_unit) and "$" not in point_unit and not re.fullmatch(scale, point_unit, re.I):
+        return point_unit
+    codes = set().union(*(currencies(unit) for unit in (raw, point_unit, *chart_units)))
+    if len(codes) > 1:
+        raise NumericValidationError("The chart point and chart unit give conflicting currencies.")
+    unit = point_unit or next((unit for unit in chart_units if unit.strip()), "")
+    if codes and not re.search(rf"\b(?:{CURRENCY})\b", unit, re.I):
+        unit = " ".join((next(iter(codes)), unit)).strip()
+    return unit
+
+
+def charts_needing_refresh(pc, evidence):
+    """Flag a matching printed amount when its own chart has incomplete labels."""
+    claimed, _ = parse_number(pc.get("claimed_literal"))
+    if (pc.get("operation") != "level" or not pc.get("end_period")
+            or pc.get("period_type") not in {None, "unspecified", "annual"}
+            or pc.get("quarter") or pc.get("temporal_status") == "forward_looking"
+            or not (pc.get("unit") == "amount" or (claimed or {}).get("currency"))):
+        return []
+    from verification.evidence_context import has_printed_chart_value
+
+    targets = [_tokens(alias) for alias in _metric_aliases(pc.get("metric")) if alias]
+    refresh = []
+    for chart in evidence:
+        for fact in chart.get("facts") or []:
+            if not has_printed_chart_value(fact):
+                continue
+            segment = _tokens(fact.get("segment"))
+            if segment and segment != (_tokens(pc.get("segment")) or ["consolidated"]):
+                continue
+            labels = [words for label in (fact.get("metric"), fact.get("series_name"), chart.get("title"))
+                      if (words := _tokens(label))]
+            complete = any(label in targets for label in labels)
+            clipped = any(len(label) == len(target) > 1 and label[1:] == target[1:]
+                          and len(label[0]) >= 5 and 0 < len(target[0]) - len(label[0]) <= 3
+                          and target[0].endswith(label[0]) for label in labels for target in targets)
+            if not (complete or clipped):
+                continue
+            try:
+                period = _chart_period(fact, chart)
+            except NumericValidationError:
+                continue
+            if set(re.findall(r"\b(?:19|20)\d{2}\b", period)) != {str(pc["end_period"])}:
+                continue
+            period_context = f"{period} {chart.get('title') or ''} {chart.get('caption') or ''}"
+            if re.search(r"\b(?:quarter|quarterly|q[1-4]|three months|six months|nine months)\b", period_context, re.I):
+                continue
+            raw = fact["display_value"]
+            try:
+                unit = _chart_unit_context(chart, fact, raw)
+                parsed, _ = parse_number(raw, context=unit)
+            except NumericValidationError:
+                parsed = None
+            if not parsed or (parsed["kind"] != "percent" and (not parsed["currency"] or not complete)):
+                refresh.append(chart)
+                break
+    return refresh
+
+
+def _value(pc, operand, item, *, defer_table_scope=False):
+    scope_requires_confirmation = False
     inferred = ((pc.get("inferred_periods") or {}).get(operand.name) or
                 (pc.get("resolved_periods") or {}).get("start" if operand.name == "old" else "end"))
     if inferred and inferred["document_id"] != item.get("document_id"):
@@ -467,7 +549,16 @@ def _value(pc, operand, item):
             if exact and row_index not in exact:
                 raise NumericValidationError("The selected row is a different metric; use the explicitly matching source row.")
             if not _metric_matches(metric, label_context):
-                raise NumericValidationError("The selected row/header does not identify the claimed metric.")
+                if (defer_table_scope and pc.get("operation") == "level" and operand.name == "value"
+                        and metric.startswith("consolidated ")):
+                    from verification.table_notes import cell_requests, unmark
+                    base_metric = metric.removeprefix("consolidated ")
+                    scope_requires_confirmation = (
+                        _tokens(unmark(row[0])) == _tokens(base_metric)
+                        and bool(cell_requests(item, {"row_index": row_index, "column_index": column}, metric))
+                    )
+                if not scope_requires_confirmation:
+                    raise NumericValidationError("The selected row/header does not identify the claimed metric.")
             if operand.name in {"numerator", "denominator"} and not _metric_matches(metric,str(row[0])):
                 raise NumericValidationError("Each ratio operand must identify its own metric in the source row.")
         if operand.name == "revenue" and not any(x in label_context for x in ("revenue", "revenues", "net sales", "total sales")):
@@ -550,7 +641,8 @@ def _value(pc, operand, item):
                             if item["type"] == "table" else period_context)
         if not re.search(r"\b(?:expect\w*|project\w*|forecast\w*|plan\w*|outlook|guidance)\b", forecast_context, re.I):
             raise NumericValidationError("Historical source values cannot verify a forward-looking assertion.")
-    unit_context = _unit_context(item, operand, raw, operand.column_index)
+    unit_context = (_chart_unit_context(item, fact, raw) if item["type"] == "chart"
+                    else _unit_context(item, operand, raw, operand.column_index))
     if item["type"] == "table":
         from verification.table_notes import unmark
         parsed, reason = parse_number(unmark(raw), context=unit_context)
@@ -560,6 +652,8 @@ def _value(pc, operand, item):
         parsed, reason = parse_number(raw, context=unit_context)
     if parsed is None:
         raise NumericValidationError(reason)
+    if scope_requires_confirmation:
+        parsed["scope_requires_confirmation"] = True
     if parsed["kind"] != "percent" and any(symbol in unit_context for symbol in "$€£"):
         # Source symbols establish a monetary type, but '$' alone is not USD.
         parsed["unit"] = "amount"
@@ -577,7 +671,7 @@ def _required_names(pc):
     return ("value",)
 
 
-def _local_selection(pc, evidence):
+def _local_selection(pc, evidence, *, defer_table_scope=False):
     """Use local addresses only when the entire operand set is unambiguous."""
     names = _required_names(pc)
     if not names or not pc.get("metric") or any(pc.get("start_period" if name == "old" else "end_period") is None for name in names):
@@ -597,7 +691,7 @@ def _local_selection(pc, evidence):
             for name in names:
                 operand = Operand(name=name, evidence_id=item["id"], **address)
                 try:
-                    _value(pc, operand, dict(item))
+                    _value(pc, operand, dict(item), defer_table_scope=defer_table_scope)
                 except (ValueError, TypeError, KeyError, IndexError):
                     continue
                 found[name].append(operand)
@@ -607,7 +701,7 @@ def _local_selection(pc, evidence):
                      operands=[found[name][0] for name in names])
 
 
-def _validated_selection(pc, evidence, selection):
+def _validated_selection(pc, evidence, selection, *, defer_table_scope=False):
     """Resolve unique source aliases and check every proposed address before use."""
     if not selection.applicable:
         return selection
@@ -631,7 +725,7 @@ def _validated_selection(pc, evidence, selection):
             continue  # Repeated identical addresses do not select another value.
         if operand.name in names:
             raise NumericValidationError("Select each required operand name once, using one source address.")
-        _value(pc, operand, copy.deepcopy(catalog[operand.evidence_id]))
+        _value(pc, operand, copy.deepcopy(catalog[operand.evidence_id]), defer_table_scope=defer_table_scope)
         operands.append(operand); names.add(operand.name); seen.add(address)
     required = _required_names(pc)
     if (required and names != set(required)) or (required is None and names not in ({"value"}, {"profit", "revenue"})):
@@ -698,12 +792,12 @@ def _quantity_kind(value: dict) -> str:
     return "amount" if value.get("currency") or value.get("unit") == "amount" else "number"
 
 
-def _select_review_operands(pc, evidence, payload):
+def _select_review_operands(pc, evidence, payload, *, defer_table_scope=False):
     """Dispatch single-modality evidence after the claim's source scope is applied."""
     modalities = {item["type"] for item in evidence}
     if modalities == {"table"}:
         from agents.table import select_table_operands
-        return select_table_operands(pc, evidence), "table"
+        return select_table_operands(pc, evidence, defer_table_scope=defer_table_scope), "table"
     if modalities == {"chart"}:
         from agents.chart import select_chart_operands
         return select_chart_operands(pc, evidence), "chart"
@@ -711,7 +805,8 @@ def _select_review_operands(pc, evidence, payload):
 
 
 def verify_numeric(pc: dict, evidence: list[dict], *, period_evidence=None,
-                   use_specialists=False, use_text_agent=False) -> tuple[dict | None, dict | None, str, list[str]]:
+                   use_specialists=False, use_text_agent=False,
+                   defer_table_scope=False) -> tuple[dict | None, dict | None, str, list[str]]:
     operation = pc.get("operation", "qualitative")
     if operation == "qualitative":
         return None, None, "This assertion has no deterministic numerical calculation.", []
@@ -745,7 +840,7 @@ def verify_numeric(pc: dict, evidence: list[dict], *, period_evidence=None,
             from agents.text import select_text_operands
             selection, evidence_agent = select_text_operands(pc, evidence), "text"
         elif use_specialists:
-            selection, evidence_agent = _select_review_operands(pc, evidence, payload)
+            selection, evidence_agent = _select_review_operands(pc, evidence, payload, defer_table_scope=defer_table_scope)
         else:
             selection, evidence_agent = _select(pc, evidence, payload), None
         if not selection.applicable:
@@ -756,7 +851,8 @@ def verify_numeric(pc: dict, evidence: list[dict], *, period_evidence=None,
         for operand in selection.operands:
             if operand.evidence_id not in catalog or operand.name in operands:
                 raise NumericValidationError("Invalid or duplicate operand reference.")
-            operands[operand.name] = _value(pc, operand, catalog[operand.evidence_id])
+            operands[operand.name] = _value(pc, operand, catalog[operand.evidence_id],
+                                            defer_table_scope=defer_table_scope)
             source = catalog[operand.evidence_id]
             addresses[operand.name] = {
                 **operand.model_dump(mode="json"), "raw": operands[operand.name]["raw"],
@@ -768,6 +864,8 @@ def verify_numeric(pc: dict, evidence: list[dict], *, period_evidence=None,
                 "effective_column_map": _mapping(source, len((source.get("rows") or [[]])[operand.row_index])
                                                  if operand.row_index is not None else 0),
             }
+            if operands[operand.name].get("scope_requires_confirmation"):
+                addresses[operand.name]["scope_requires_confirmation"] = True
             used.append(operand.evidence_id)
         names = {"growth": ("old", "new"), "absolute_change": ("old", "new"), "percentage_points": ("old", "new"),
                  "direction": ("old", "new"), "cagr": ("old", "new"), "level": ("value",), "ratio": ("numerator", "denominator"),

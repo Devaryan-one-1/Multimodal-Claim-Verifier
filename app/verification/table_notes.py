@@ -6,6 +6,7 @@ DIGITS = str.maketrans(SUPERS, "0123456789")
 TAG = re.compile(rf"([{SUPERS}]+|\[\d{{1,3}}\]|[*†‡]+)|\b(?:footnote|note)\s+(\d+)\b", re.I)
 TABLE = re.compile(r"\btable\s+([A-Z]?\d+(?:\.\d+)*)\b", re.I)
 PAGE = re.compile(r"\b(?:on\s+)?(?:PDF\s+)?page\s+(\d+)\b", re.I)
+REFERENCE = re.compile(r"\b(?:see|refer to)\s+(?:footnote|note)\s+(\d+)\s+(?:on\s+)?(?:PDF\s+)?page\s+(\d+)", re.I)
 NOTE = re.compile(rf"^\s*(?:Table\s+[A-Z]?\d+(?:\.\d+)*\s*[,.:–-]\s*)?"
                   rf"(?:(?:Footnote|Note)\s+(\d+)|([{SUPERS}]+|\[\d+\]|[*†‡]+)|"
                   r"(\d+)(?=[.)]))(?:\s*[.):–-]\s*|\s+)(\S.*)$", re.I)
@@ -37,10 +38,17 @@ def cell_requests(table, address, metric):
     for req in requests.values():
         # A table caption may carry the actual page reference for a marked cell.
         for field in ("title", "caption"):
-            ref = re.search(r"\b(?:see|refer to)\s+(?:footnote|note)\s+(\d+)\s+(?:on\s+)?(?:PDF\s+)?page\s+(\d+)",
-                            str(table.get(field) or ""), re.I)
+            ref = REFERENCE.search(str(table.get(field) or ""))
             if ref and ref[1] == req["marker"] and req["target_page"] == req["page"]:
                 req["target_page"] = int(ref[2])
+        owner = TABLE.search(str(table.get("title") or table.get("caption") or ""))
+        if owner and req["target_page"] == req["page"]:
+            targets = set()
+            for line in str(table.get("page_context") or "").splitlines():
+                if {name.casefold() for name in TABLE.findall(line)} == {owner[1].casefold()}:
+                    targets.update(int(page) for marker, page in REFERENCE.findall(line) if marker == req["marker"])
+            if targets:
+                req["target_page"] = next(iter(targets)) if len(targets) == 1 else None
     return list(requests.values())
 
 

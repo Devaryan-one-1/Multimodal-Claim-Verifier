@@ -83,8 +83,9 @@ def process_document(file_bytes: bytes, filename: str, document_id: str, company
                         text_page_count=sum(bool(p["text"].strip()) for p in pages))
         update("Reading table images", 4, "Reading visible headers, units and cells with the configured vision model")
         from extraction.visual_tables import extract_visual_tables
+        refresh_visual_cache = force or refresh_visuals
         tables = usable_tables(extract_visual_tables(document_id, pages, reporter=reporter,
-                              visual_limit=visual_limit, force=force), warnings)
+                              visual_limit=visual_limit, force=refresh_visual_cache), warnings)
         warnings.extend(tables.get("warnings", []))
         metadata.update(table_extraction="table-vision-v1", table_detection_pages=tables.get("visual_pages_scanned", 0))
         event("tables_found", document_id=document_id, count=len(tables["tables"]))
@@ -144,12 +145,12 @@ def process_document(file_bytes: bytes, filename: str, document_id: str, company
         if requested:
             from extraction.chart_detector import detect_charts
             from reasoning.vision_client import analyze_charts
-            detection = detect_charts(document_id, requested, overwrite=force)
+            detection = detect_charts(document_id, requested, overwrite=refresh_visual_cache)
             detected_charts = detection.get("charts", [])
             for result in detection.get("results", []):
                 if not result.get("success"):
                     raise VerificationFailure("Chart detection failed; retry processing when the service is available.", stage="chart_detection")
-            analysis = analyze_charts(detected_charts, overwrite=force)
+            analysis = analyze_charts(detected_charts, overwrite=refresh_visual_cache)
             analyzed = {r.get("chart_id"): r for r in analysis.get("results", [])}
             for chart in detected_charts:
                 result = analyzed.get(chart.get("chart_id"), {})

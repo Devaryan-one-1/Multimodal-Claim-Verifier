@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import hashlib
+from functools import partial
 import json
 import os
 import shutil
@@ -40,7 +41,7 @@ def run(job_id, token):
     request_calls = []
     last_stage = "Starting"
 
-    def save(status="running", stage="Working", result=None, *, document_ready=None):
+    def save(status="running", stage="Working", result=None, *, document_ready=None, graph_thread=None):
         with db() as c:
             if document_ready is not None and not cloud_enabled():
                 c.execute("BEGIN IMMEDIATE")
@@ -53,6 +54,9 @@ def run(job_id, token):
                 c.execute("UPDATE documents SET status='ready',metadata=? WHERE id=? AND workspace=?", (json.dumps(metadata),doc_id,access.workspace))
             visible_result = result if result is not None else {"results": checkpoint.get("results", [])}
             c.execute("UPDATE jobs SET status=?,stage=?,result=?,checkpoint=?,updated=? WHERE id=? AND run_token=?", (status, stage, json.dumps(visible_result, default=str), json.dumps(checkpoint, default=str), time.time(), job_id, token))
+            if graph_thread is not None:
+                from pilot.cloud_graph import delete_saved_checkpoint
+                delete_saved_checkpoint(c.connection, graph_thread)
 
     class Reporter:
         footnote_state = None
@@ -120,6 +124,22 @@ def run(job_id, token):
                  document_ready=(doc_id,result))
         elif row["kind"] == "verify":
             from pipelines.verification_pipeline import _verify_one, prepare_verification
+            runner = checkpoint.get("runner")
+            if runner is None:
+                runner = ("langgraph" if "parsed" not in checkpoint
+                          and os.getenv("CUSTOMER_REVIEW_RUNNER") == "langgraph" else "custom")
+                checkpoint["runner"] = runner
+            graph_options = {}
+            graph_storage = "supabase" if cloud_enabled() else "local"
+            if runner == "langgraph":
+                from pipelines.langgraph_review import local_checkpoint, run_review
+                saved_storage = checkpoint.setdefault("runner_storage", graph_storage if "parsed" not in checkpoint else "local")
+                if saved_storage != graph_storage:
+                    raise ValueError("Resume this LangGraph review in its original storage environment.")
+                if graph_storage == "supabase":
+                    from pilot.cloud_graph import open_checkpoint, thread_id
+                else:
+                    graph_path = file_path(access.workspace, "review_checkpoints", uid(job_id) + ".sqlite")
             for doc_id, sha in payload["versions"].items():
                 with db() as c:
                     source = document(c, access, doc_id, ready=True)
@@ -154,13 +174,26 @@ def run(job_id, token):
                 if prior and (prior["atom"] != len(results) or prior["versions"] != payload["versions"]):
                     raise ValueError("Source version changed or subclaim checkpoint does not match.")
                 reporter.footnote_state = prior.get("state")
-                previous_calls = prior.get("calls", [])
+                previous_calls = prior.get("calls", checkpoint.get("langgraph_calls", []))
+                graph_thread = None
+                if runner == "langgraph":
+                    atom = len(results)
+                    if graph_storage == "supabase":
+                        graph_thread = thread_id(access.workspace, job_id, atom)
+                        open_saver = partial(open_checkpoint, access, job_id, token, atom)
+                    else:
+                        open_saver = partial(local_checkpoint, graph_path)
+                    graph_options["hybrid_runner"] = partial(run_review, open_saver=open_saver,
+                                                             thread_id=graph_thread or str(atom))
                 with capture_calls() as (calls, start):
-                    result = _verify_one(pc, payload["documents"], reporter, prepared=checkpoint.get("prepared_evidence"))
+                    result = _verify_one(pc, payload["documents"], reporter,
+                                         prepared=checkpoint.get("prepared_evidence"), **graph_options)
                     request_calls = list(calls[start:])
                     result["model_calls"] = previous_calls + [model_call_summary(x) for x in calls[start:]]
                 result["processing_time_seconds"] = time.perf_counter()-started
                 if result.get("status") == "error":
+                    if runner == "langgraph":
+                        checkpoint["langgraph_calls"] = result["model_calls"]
                     if "footnote" in checkpoint:
                         checkpoint["footnote"]["calls"] = result["model_calls"]
                     event("customer_job_paused", level="warning", status="paused",
@@ -173,7 +206,10 @@ def run(job_id, token):
                     return
                 results.append(result)
                 checkpoint.pop("footnote", None)
-                save(stage=f"Checked {len(results)} of {len(checkpoint['parsed'])} claims", result={"results": results})
+                checkpoint.pop("langgraph_calls", None)
+                save(stage=f"Checked {len(results)} of {len(checkpoint['parsed'])} claims",
+                     result={"results": results},
+                     graph_thread=graph_thread if result.get("runner") == "langgraph" else None)
             save("complete", "Review ready", {"results": results, "models": config, "code_version": version,
                                                "source_versions": payload["versions"], "parsing_calls": checkpoint.get("parsing_calls", []),
                                                "cost": None, "cost_note": "Provider cost is not available; do not infer a zero cost."})

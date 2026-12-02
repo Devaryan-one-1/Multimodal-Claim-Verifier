@@ -43,6 +43,7 @@ def prepare(claim, findings, catalogs):
                                          if meta.get("currency") else req["raw"])
                         req["note"] = linked_note(req, source, catalogs[source["document_id"]])
                         req["table"] = source
+                        req["requires_explicit_scope"] = bool(address.get("scope_requires_confirmation"))
                         seen_notes[key] = len(notes)
                         notes.append(req)
                     entry["notes"].append(seen_notes[key])
@@ -56,7 +57,11 @@ def prepare(claim, findings, catalogs):
             passages = [req["note"]["quote"]]
             if req.get("reference"):
                 passages.insert(0, req["reference"]["quote"])
-            questions.append(dict(index=len(questions), question=req["question"], label=req["label"],
+            question = req["question"]
+            if req["requires_explicit_scope"]:
+                question += (" The row lacks the consolidated qualifier. Return matches only if the note "
+                             "explicitly confirms consolidated scope. An unrelated note leaves the scope unclear.")
+            questions.append(dict(index=len(questions), question=question, label=req["label"],
                                   value=req["raw"], passages=passages))
     for entry in entries:
         entry["answers"] = []
@@ -93,7 +98,11 @@ def checkpoint_state(state):
             citation = saved["note"].pop("citation")
             evidence[citation["id"]] = citation
         notes.append(saved)
-    return dict(counts=state["counts"], findings=findings, evidence=evidence, plan=dict(state["plan"], notes=notes))
+    saved = dict(counts=state["counts"], findings=findings, evidence=evidence, plan=dict(state["plan"], notes=notes))
+    refresh = state.get("chart_refresh_evidence") or state.get("outcomes", {}).get("chart", {}).get("chart_refresh_evidence")
+    if refresh:
+        saved["chart_refresh_evidence"] = refresh
+    return saved
 
 
 def restore_state(saved):
@@ -105,7 +114,8 @@ def restore_state(saved):
         note = req["note"]
         notes.append(dict(req, table=evidence[req["table_id"]],
                           note=dict(note, citation=evidence[note["evidence_id"]]) if note else None))
-    return dict(counts=saved["counts"], findings=findings, outcomes={}, plan=dict(saved["plan"], notes=notes))
+    return dict(counts=saved["counts"], findings=findings, outcomes={}, plan=dict(saved["plan"], notes=notes),
+                chart_refresh_evidence=saved.get("chart_refresh_evidence"))
 
 
 def apply_scope(claim, plan, findings, save):

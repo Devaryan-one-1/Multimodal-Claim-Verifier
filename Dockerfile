@@ -112,3 +112,6 @@ RUN python -m venv /opt/verifier-audit \
     && /opt/verifier-audit/bin/python scripts/dependency_audit.py
 
 FROM cloud-runtime AS release
+EXPOSE 8501
+# Verify the packaged cloud workflow without credentials or access to a database.
+RUN --network=none PYTHONPATH=/app/app python -c "from pilot.cloud_graph import JobSaver; from pipelines.langgraph_review import build_graph; from retrieval.cloud_vectors import Collection; build_graph(None)"

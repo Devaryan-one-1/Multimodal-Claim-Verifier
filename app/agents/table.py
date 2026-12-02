@@ -33,7 +33,7 @@ blank requested cell, return applicable=false with a reason and empty operands.
 Return source addresses only. Python reads the values and performs the calculation."""
 
 
-def select_table_operands(claim: dict, evidence: list[dict]) -> Selection:
+def select_table_operands(claim: dict, evidence: list[dict], *, defer_table_scope=False) -> Selection:
     """Return a validated Selection from document-scoped evidence, or raise on failure.
 
     The caller supplies the interpreted atomic claim and original evidence records
@@ -55,7 +55,7 @@ def select_table_operands(claim: dict, evidence: list[dict]) -> Selection:
     if len(documents) != len(tables):
         raise NumericValidationError("Table evidence ids must be unique.")
 
-    selection = _local_selection(claim, tables)
+    selection = _local_selection(claim, tables, defer_table_scope=defer_table_scope)
     if selection and len({documents[cell.evidence_id] for cell in selection.operands}) == 1:
         return selection
 
@@ -74,7 +74,7 @@ def select_table_operands(claim: dict, evidence: list[dict]) -> Selection:
                 raise NumericValidationError("A missing-evidence response must have empty operands.")
             if any(cell.fact_index is not None or cell.number_index is not None for cell in proposed.operands):
                 raise NumericValidationError("Only table row and column addresses are valid.")
-            selected = _validated_selection(claim, tables, proposed)
+            selected = _validated_selection(claim, tables, proposed, defer_table_scope=defer_table_scope)
             if len({documents[cell.evidence_id] for cell in selected.operands}) > 1:
                 raise NumericValidationError("The selected cells span multiple documents.")
             return selected

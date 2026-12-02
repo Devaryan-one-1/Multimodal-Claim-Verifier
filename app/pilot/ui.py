@@ -234,6 +234,8 @@ def request_details(job):
     for result in saved.get("results", []):
         calls.extend(result.get("model_calls", []))
     with st.expander("Models and request details"):
+        if any(result.get("runner") == "langgraph" for result in saved.get("results", [])):
+            st.text("Verification runner · LangGraph")
         st.text("Reasoning model for this request: " + (models.get("text_model") or "Not recorded"))
         interpretation = (saved.get("models") or {}).get("claim_interpretation") or {}
         if interpretation.get("model"):
@@ -376,6 +378,8 @@ def connection_panel(access, key):
 def action_hint(result):
     if result.get("status") == "error":
         return "Verification failed — retry when the service is available."
+    if result.get("chart_refresh_required"):
+        return "Open Documents, select the cited PDF, and choose Refresh tables and graphs. Submit a new review after it is ready."
     text = str(result.get("reason", "")).lower()
     if any(x in text for x in ("period", "year", "quarter")):
         return "Specify the reporting year and annual or quarterly period in the claim, then submit a new review."
@@ -699,7 +703,7 @@ def review_detail(access, job, key):
                         st.text(f"{finding['kind'].title()} · PDF page {pages} · {labels}{actual} · {finding['verdict']}{preferred}")
                         if finding["scope"] == "different":
                             st.caption(f"Different scope · {finding['scope_quote']}")
-                if result.get("verdict") == "UNKNOWN" or failed:
+                if result.get("verdict") == "UNKNOWN" or failed or result.get("chart_refresh_required"):
                     st.info(action_hint(result))
                 if result.get("evidence_checks"):
                     with st.expander("Text, table and chart checks"):

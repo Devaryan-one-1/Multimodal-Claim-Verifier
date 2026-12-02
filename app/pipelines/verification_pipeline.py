@@ -162,14 +162,27 @@ def _rank_modality(pc, query, kind, hits, suggestions, catalogs, documents):
 def _check_modality(pc, selected, documents, kind, records, use_text_agent):
     # Isolate branch diagnostics while retaining the workspace/model context.
     with capture_calls(isolated=True) as (calls, _):
+        refresh = []
+        if kind == "chart":
+            from verification.grounded_numeric import CHART_REFRESH_REASON, charts_needing_refresh
+            refresh = charts_needing_refresh(pc, records)
+            blocked = {chart["id"] for chart in refresh}
+            records = [record for record in records if record["id"] not in blocked]
+            if refresh and not records:
+                outcome = _initial_verification_result(pc, selected)
+                return dict(outcome, reason=CHART_REFRESH_REASON, chart_refresh_evidence=refresh), [], calls
+
         def verify(items):
             return _verify_one(pc, selected, prepared={"documents": documents, "evidence": items,
-                                                       "text_agent": use_text_agent and kind == "text"})
+                                                       "text_agent": use_text_agent and kind == "text",
+                                                       "defer_table_scope": use_text_agent and kind == "table"})
         if use_text_agent:
             from verification.source_conflicts import inspect_group
             outcome, findings = inspect_group(records, verify)
         else:
             outcome, findings = verify(records), []
+        if refresh:
+            outcome = dict(outcome, chart_refresh_evidence=refresh)
         return outcome, findings, calls
 
 
@@ -217,6 +230,7 @@ def _review_modalities(pc, selected, reporter, result, *, documents=None, sugges
 
 
 def _finish_modalities(pc, result, state, reporter, use_text_agent):
+    refresh = state.get("chart_refresh_evidence") or state["outcomes"].get("chart", {}).get("chart_refresh_evidence")
     counts, findings = state["counts"], state["findings"]
     outcomes = dict(state["outcomes"])
     plan = state["plan"]
@@ -232,6 +246,18 @@ def _finish_modalities(pc, result, state, reporter, use_text_agent):
                 outcomes[kind] = _combine_checks(dict(result), dict.fromkeys(keys, 1), keys)
             else:
                 outcomes[kind] = dict(result, reason="No validated finding established the requested scope.")
+    elif use_text_agent and all(outcome["status"] == "complete" for outcome in outcomes.values()):
+        from verification.source_conflicts import DECISIVE
+
+        for kind, outcome in outcomes.items():
+            if (outcome["verdict"] != "UNKNOWN" or outcome.get("calculation") or outcome.get("comparison")
+                    or outcome.get("evidence_ids") or (outcome.get("fused_evidence") or {}).get("requires_unknown")):
+                continue
+            # A combined selection can decline even when one passage independently proves the claim.
+            proofs = [proof for proof in findings.get(kind, ())
+                      if proof["status"] == "complete" and proof["verdict"] in DECISIVE]
+            if len(proofs) == 1 and proofs[0].get("comparison") and proofs[0].get("evidence_ids"):
+                outcomes[kind] = proofs[0]
     result = _combine_checks(result, counts, outcomes)
     if use_text_agent and result["status"] == "complete":
         from verification.source_conflicts import reconcile
@@ -250,6 +276,20 @@ def _finish_modalities(pc, result, state, reporter, use_text_agent):
                                  evidence_ids=list(dict.fromkeys(k for s in sources for k in s["evidence_ids"])))
     if plan:
         explain(result, plan)
+    result.pop("chart_refresh_evidence", None)
+    if refresh and result["status"] == "complete":
+        from verification.grounded_numeric import CHART_REFRESH_REASON
+
+        sources = {item["id"]: item for item in [*result["evidence"], *refresh]}
+        result.update(chart_refresh_required=True, evidence=list(sources.values()), evidence_ids=list(sources))
+        if result["verdict"] != "SOURCE_CONFLICT":
+            for field in ("source_resolution", "fused_evidence", "quotes", "unit"):
+                result.pop(field, None)
+            result.update(verdict="UNKNOWN", reason=CHART_REFRESH_REASON, calculation=None, comparison=None,
+                          confidence=None, calculation_unavailable_reason=CHART_REFRESH_REASON)
+        check = result["evidence_checks"]["chart"]
+        if check["verdict"] == "UNKNOWN":
+            check.update(status="complete", reason=CHART_REFRESH_REASON, evidence_ids=[item["id"] for item in refresh])
     return result
 
 
@@ -323,7 +363,7 @@ def _bound_sources(pc, selected, prepared):
     return documents, sources
 
 
-def _verify_one(pc, selected, reporter=None, prepared=None):
+def _verify_one(pc, selected, reporter=None, prepared=None, *, hybrid_runner=None):
     result = _initial_verification_result(pc, selected)
     with capture_calls() as (calls, call_start):
         stage="claim_parser"
@@ -347,11 +387,14 @@ def _verify_one(pc, selected, reporter=None, prepared=None):
             if prepared and prepared.get("workflow") in {"hybrid", "source_scoped"}:
                 mode = prepared["workflow"]
                 result["workflow"] = mode
-                docs, sources = _bound_sources(pc, selected, prepared)
                 if mode == "hybrid":
                     stage = "retrieval"
+                    if hybrid_runner is not None:
+                        return hybrid_runner(pc, selected, reporter, prepared=prepared)
+                    docs, sources = _bound_sources(pc, selected, prepared)
                     return _review_modalities(pc, selected, reporter, result, documents=docs or None,
                                               suggestions=sources, use_text_agent=True)
+                docs, sources = _bound_sources(pc, selected, prepared)
                 prepared = {"documents": docs, "evidence": sources}
             if prepared and prepared.get("workflow") == "independent_modalities":
                 result["workflow"] = "independent_modalities"
@@ -420,6 +463,7 @@ def _verify_one(pc, selected, reporter=None, prepared=None):
             calculation, comparison, numeric_reason, used = verify_numeric(
                 pc, evidence, period_evidence=period_sources, use_specialists=prepared is not None,
                 use_text_agent=bool(prepared and prepared.get("text_agent")),
+                defer_table_scope=bool(prepared and prepared.get("defer_table_scope")),
             )
             event("calculation_performed" if comparison else "calculation_unavailable",
                   available=bool(comparison), operation=pc.get("operation"))

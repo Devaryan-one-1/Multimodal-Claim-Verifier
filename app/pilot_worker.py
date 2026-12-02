@@ -18,6 +18,7 @@ load_dotenv(PROJECT / ".env", override=False)
 from pilot.store import db, initialize, root, workspace_dir
 from services.failure_details import describe_failure
 from pilot.cloud_db import enabled as cloud_enabled
+from pilot.job_timing import job_timeout_seconds
 
 
 def exclusive_lock():
@@ -65,7 +66,12 @@ def recover_interrupted_jobs():
 
 def main(stop=None):
     stop = stop or threading.Event()
+    timeout_seconds = job_timeout_seconds(os.environ)
     initialize()
+    if cloud_enabled() and os.getenv("CUSTOMER_REVIEW_RUNNER") == "langgraph":
+        from pilot.cloud_graph import check_schema
+        with db() as connection:
+            check_schema(connection.connection)
     lock = exclusive_lock()
     try:
         recover_interrupted_jobs()
@@ -97,7 +103,8 @@ def main(stop=None):
             # The worker does not inherit browser state or a customer-supplied model configuration.
             env["CLAIM_VERIFIER_LOG_DIR"] = str(workspace_dir(row["workspace"]) / "data/logs")
             task = None
-            started = time.monotonic()
+            deadline = time.monotonic() + timeout_seconds
+            timed_out = False
             try:
                 if not stop.is_set():
                     task = subprocess.Popen([sys.executable, str(PROJECT / "app/pilot_task.py"), row["id"], token], cwd=workspace_dir(row["workspace"]), env=env,
@@ -106,7 +113,10 @@ def main(stop=None):
                     if cloud_enabled():
                         lock.check()
                     heartbeat()
-                    if stop.is_set() or time.monotonic()-started > int(os.getenv("CUSTOMER_JOB_TIMEOUT_SECONDS", "3600")):
+                    if stop.is_set():
+                        break
+                    if time.monotonic() >= deadline:
+                        timed_out = True
                         break
                     stop.wait(2)
             finally:
@@ -121,8 +131,7 @@ def main(stop=None):
                     if pending:
                         result = json.loads(pending["result"])
                         reason = ("worker_stopped" if stop.is_set() else "worker_timeout"
-                                  if time.monotonic()-started > int(os.getenv("CUSTOMER_JOB_TIMEOUT_SECONDS", "3600"))
-                                  else "worker_interrupted")
+                                  if timed_out else "worker_interrupted")
                         result["failure"] = describe_failure(kind=reason)
                         c.execute("UPDATE jobs SET status='paused',stage='Worker stopped or timed out; explicit retry required',result=?,updated=? WHERE id=? AND status='running' AND run_token=?", (json.dumps(result), time.time(), row["id"], token))
     finally:

@@ -1283,6 +1283,10 @@ Extract when visible:
 - categories
 - numerical values
 
+Copy the title printed with the target chart, including metric and scope qualifiers
+such as "Consolidated". Use the chart's own title when the page heading or detector
+hint differs. Read a visible unit next to the title as well as units on the axis.
+
 ==================================================
 NUMERICAL RULES
 ==================================================
