@@ -43,6 +43,9 @@ app/ui/**
 !deploy
 !deploy/*.py
 !deploy/build-openssl.sh
+!deploy/build-util-linux.sh
+!deploy/util-linux-backports
+!deploy/util-linux-backports/*.patch
 !deploy/build-sqlite.sh
 !deploy/sqlite-backports
 !deploy/sqlite-backports/*.patch

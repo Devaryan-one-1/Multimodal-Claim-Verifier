@@ -33,7 +33,22 @@ RUN sh /usr/local/src/build-sqlite.sh > /tmp/sqlite-build.log 2>&1 \
 FROM sqlite-builder AS sqlite-regression
 RUN sh /usr/local/src/build-sqlite.sh test
 
+FROM os-base AS util-linux-builder
+COPY deploy/util-linux-backports/ /patches/
+COPY deploy/build-util-linux.sh /usr/local/src/build-util-linux.sh
+RUN sh /usr/local/src/build-util-linux.sh > /tmp/util-linux-build.log 2>&1 \
+    || { failure=$?; tail -100 /tmp/util-linux-build.log; exit "$failure"; }
+
 FROM os-base AS runtime
+RUN --mount=type=bind,from=util-linux-builder,source=/out,target=/run/util-linux-packages \
+    set -eu; \
+    DEBIAN_FRONTEND=noninteractive apt-get install -y --no-download --no-remove /run/util-linux-packages/*.deb; \
+    while read -r package version; do \
+        test "$(dpkg-query -W -f='${Version}' "$package")" = "$version"; \
+        test "$(dpkg-query -W -f='${source:Version}' "$package")" = '2.41.5-0+deb13u1+verifier1'; \
+    done < /run/util-linux-packages/versions; \
+    cd /; sha256sum -c /run/util-linux-packages/libmount.sha256; \
+    apt-get check
 # CVE-2025-69720 affects the infocmp utility. Keep the terminfo database and libraries.
 RUN printf '%s\n' 'path-exclude=/usr/bin/infocmp' > /etc/dpkg/dpkg.cfg.d/verifier-ncurses \
     && rm -f /usr/bin/infocmp

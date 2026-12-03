@@ -1,0 +1,33 @@
+diff --git a/libmount/src/context.c b/libmount/src/context.c
+index 8418b2d64bf..158be96b875 100644
+--- a/libmount/src/context.c
++++ b/libmount/src/context.c
+@@ -1934,7 +1934,9 @@ int mnt_context_open_tree(struct libmnt_context *cxt, const char *path, unsigned
+ 	DBG(CXT, ul_debugobj(cxt, "open_tree(path=%s%s%s)", path,
+ 				oflg & OPEN_TREE_CLONE ? " clone" : "",
+ 				oflg & AT_RECURSIVE ? " recursive" : ""));
+-	fd = open_tree(AT_FDCWD, path, oflg);
++
++	fd = mnt_open_tree(AT_FDCWD, path, oflg,
++			mnt_context_is_restricted(cxt) ? RESOLVE_NO_SYMLINKS : 0);
+ 	mnt_context_syscall_save_status(cxt, "open_tree", fd >= 0);
+ 
+ 	return fd;
+diff --git a/libmount/src/hook_idmap.c b/libmount/src/hook_idmap.c
+index adaa9c63654..97d8e0d1ec2 100644
+--- a/libmount/src/hook_idmap.c
++++ b/libmount/src/hook_idmap.c
+@@ -328,9 +328,11 @@ static int hook_mount_post(
+ 	}
+ #endif
+ 	if (fd_tree < 0)
+-		fd_tree = open_tree(-1, target,
++		fd_tree = mnt_open_tree(AT_FDCWD, target,
+ 			    OPEN_TREE_CLONE | OPEN_TREE_CLOEXEC |
+-			    (recursive ? AT_RECURSIVE : 0));
++			    (recursive ? AT_RECURSIVE : 0),
++			    mnt_context_is_restricted(cxt) ?
++				RESOLVE_NO_SYMLINKS : 0);
+ 	if (fd_tree < 0) {
+ 		DBG(HOOK, ul_debugobj(hs, " failed to open tree"));
+ 		mnt_context_syscall_save_status(cxt, "open_tree", 0);
