@@ -1,10 +1,9 @@
-Backport the remaining descriptor closes from upstream commit
-286dd3ff41526b582ef48830de239dffbaa61f90. The 2.41.6 branch already
-sets O_CLOEXEC on the cgroup.procs descriptor.
-
+diff --git a/sys-utils/nsenter.c b/sys-utils/nsenter.c
+index 9d9d90a4809..99f1da3a0e5 100644
 --- a/sys-utils/nsenter.c
 +++ b/sys-utils/nsenter.c
-@@ -380,6 +380,6 @@ static void open_cgroup_procs(void)
+@@ -379,7 +379,7 @@ static int get_ns_ino(const char *path, ino_t *ino)
+ static void open_cgroup_procs(void)
  {
  	char *buf = NULL, *path = NULL, *p;
 -	int cgroup_fd = 0;
@@ -21,7 +20,7 @@ sets O_CLOEXEC on the cgroup.procs descriptor.
  	p = strtok(buf, "\n");
  	if (p)
  		path = strrchr(p, ':');
-@@ -817,8 +819,11 @@ int main(int argc, char *argv[])
+@@ -816,8 +818,11 @@ int main(int argc, char *argv[])
  	}
  
  	// Join into the target cgroup

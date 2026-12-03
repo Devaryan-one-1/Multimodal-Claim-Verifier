@@ -21,10 +21,11 @@ apt-get build-dep -y --no-install-recommends "util-linux=$version"
 apt-get source "util-linux=$version"
 cd /work/util-linux-*/
 test "$(dpkg-parsechangelog -S Version)" = "$version"
-# Patches 01–05 are the unmodified diffs from util-linux/util-linux:
+# All patches are unmodified diffs from util-linux/util-linux (stable/v2.41).
+# 01–05:
 # 43ec8a89f6c9, 4cccf4edc256, 71ff1c94be2f, 9fcb98bf08d9, a15c00a9e545.
 # Debian already carries the prerequisite restricted canonicalization change.
-# Patch 06 adapts the descriptor closes from 286dd3ff4152 to this tree.
+# 06–09: 485dbb67f1b6, 79c2881c27a0, 233cf7321e9d, ba905a187495.
 for patch in /patches/*.patch; do
     git apply --check "$patch"
     git apply "$patch"
