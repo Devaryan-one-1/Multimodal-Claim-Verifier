@@ -42,9 +42,9 @@ RUN sh /usr/local/src/build-util-linux.sh > /tmp/util-linux-build.log 2>&1 \
          tail -25 /tmp/util-linux-build.log; exit "$failure"; }
 
 FROM os-base AS runtime
-RUN --mount=type=bind,from=util-linux-builder,source=/out,target=/run/util-linux-packages \
+RUN --network=none --mount=type=bind,from=util-linux-builder,source=/out,target=/run/util-linux-packages \
     set -eu; \
-    DEBIAN_FRONTEND=noninteractive apt-get install -y --no-download --no-remove /run/util-linux-packages/*.deb; \
+    DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends --no-remove /run/util-linux-packages/*.deb; \
     while read -r package version; do \
         test "$(dpkg-query -W -f='${Version}' "$package")" = "$version"; \
         test "$(dpkg-query -W -f='${source:Version}' "$package")" = '2.41.5-0+deb13u1+verifier1'; \
