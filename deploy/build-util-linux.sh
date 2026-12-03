@@ -47,6 +47,9 @@ local_version="$version+verifier1"
 mv /work/changelog debian/changelog
 chown -R verifier:verifier /work
 # Debian's Linux rules run the upstream tests and propagate failures.
+# BuildKit omits the Docker marker that upstream's ts_skip_docker checks
+# before tests that require host-only syscalls, including misc/setarch.
+touch /.dockerenv
 runuser -u verifier -- env HOME=/home/verifier DEB_BUILD_OPTIONS="parallel=4 terse" dpkg-buildpackage -B -us -uc
 while read -r package; do
     set -- /work/"${package}"_*.deb

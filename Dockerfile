@@ -37,7 +37,7 @@ FROM os-base AS util-linux-builder
 COPY deploy/util-linux-backports/ /patches/
 COPY deploy/build-util-linux.sh /usr/local/src/build-util-linux.sh
 RUN sh /usr/local/src/build-util-linux.sh > /tmp/util-linux-build.log 2>&1 \
-    && { grep -Ei ' tests? (passed|skipped)|^# (PASS|SKIP|FAIL):' /tmp/util-linux-build.log | tail -12; } \
+    && { grep -Ei ' tests? passed|unsupported in docker environment' /tmp/util-linux-build.log | tail -20; } \
     || { failure=$?; grep -Ein 'error:|fatal:|undefined reference|permission denied|not found|FAILED|\*\*\* \[' /tmp/util-linux-build.log | head -60; \
          tail -25 /tmp/util-linux-build.log; exit "$failure"; }
 
