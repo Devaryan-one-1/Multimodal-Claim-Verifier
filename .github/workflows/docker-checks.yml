@@ -24,6 +24,19 @@ jobs:
       - name: Show hosted disk capacity
         run: df -h / /var/lib/docker
 
+      - name: Validate evidence gate and runner syntax
+        shell: pwsh
+        run: |
+          $tokens = $null
+          $parseErrors = $null
+          [System.Management.Automation.Language.Parser]::ParseFile(
+            (Join-Path $PWD 'deploy/test-docker.ps1'), [ref]$tokens, [ref]$parseErrors) | Out-Null
+          if ($parseErrors.Count) { throw ($parseErrors | Out-String) }
+          foreach ($pattern in @('test_vulnerability_assessment.py', 'test_backport_evidence.py', 'test_runtime_inventory.py')) {
+            python3 -B -m unittest discover -s tests -p $pattern -v
+            if ($LASTEXITCODE -ne 0) { throw "Evidence tests failed: $pattern" }
+          }
+
       - name: Build, audit and test isolated fixtures
         id: checks
         shell: pwsh
@@ -39,6 +52,7 @@ jobs:
             ${{ steps.checks.outputs.record }}/docker.log
             ${{ steps.checks.outputs.record }}/image-audit.sarif.json
             ${{ steps.checks.outputs.record }}/image-audit.json
+            ${{ steps.checks.outputs.record }}/image-assessment.json
             ${{ steps.checks.outputs.record }}/local-image-audit.json
             ${{ steps.checks.outputs.record }}/runtime-inventory.json
           include-hidden-files: true

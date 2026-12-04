@@ -1,5 +1,6 @@
 """Read-only image evidence. No app imports, provider calls or secret values."""
 from contextlib import closing
+import argparse
 import hashlib
 from importlib import metadata
 import json
@@ -11,6 +12,11 @@ import shutil
 import sqlite3
 import stat
 import subprocess
+
+try:
+    from . import backport_evidence
+except ImportError:  # Direct execution inside the image.
+    import backport_evidence
 
 
 def file_info(path, *, checksum=False):
@@ -27,6 +33,17 @@ def file_info(path, *, checksum=False):
         except OSError as exc:
             result["error_type"] = type(exc).__name__
     return result
+
+
+def presence_info(path):
+    # Permission errors and broken symlinks are not proof of absence.
+    try:
+        Path(path).lstat()
+        return {"present": True}
+    except FileNotFoundError:
+        return {"present": False}
+    except OSError as exc:
+        return {"error_type": type(exc).__name__}
 
 
 def process_controls():
@@ -103,7 +120,7 @@ def perl_archive_tar():
         return {"interpreter_present": True, "error_type": type(exc).__name__}
 
 
-def collect():
+def collect(image_id=None):
     with closing(sqlite3.connect(":memory:")) as connection:
         options = [row[0] for row in connection.execute("PRAGMA compile_options")]
     try:
@@ -124,7 +141,8 @@ def collect():
     except OSError:
         fstab = {"available": False}
     return {
-        "schema": 1, "scope": "isolated CI cloud image; not the eventual hosted runtime",
+        "schema": 2, "scope": "isolated CI cloud image; not the eventual hosted runtime",
+        "image_id": image_id,
         "applicability_assessed": False,
         "os_release": release, "python": platform.python_version(),
         "process_controls": process_controls(), "python_packages": python_packages(),
@@ -132,8 +150,17 @@ def collect():
         "perl_archive_tar": perl_archive_tar(),
         "sqlite": {"version": sqlite3.sqlite_version, "compile_options": options},
         "cloud_only_marker": Path(__file__).with_name("cloud-only").is_file(),
+        "absent_paths": {path: presence_info(path) for path in (
+            "/usr/bin/infocmp", "/bin/infocmp", "/usr/lib/systemd/systemd-homed",
+            "/lib/systemd/systemd-homed", "/usr/bin/nsenter", "/bin/nsenter")},
+        "backports": {source: backport_evidence.inspect(source) for source in backport_evidence.SOURCES},
     }
 
 
 if __name__ == "__main__":
-    print(json.dumps(collect(), indent=2))
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--image-id', required=True)
+    args = parser.parse_args()
+    if not re.fullmatch(r'sha256:[0-9a-f]{64}', args.image_id):
+        parser.error('An immutable Docker image ID is required')
+    print(json.dumps(collect(args.image_id), indent=2))

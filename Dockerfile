@@ -25,8 +25,11 @@ RUN sh /usr/local/src/build-openssl.sh > /tmp/openssl-build.log 2>&1 \
 FROM os-base AS sqlite-builder
 COPY deploy/sqlite-backports/ /patches/
 COPY deploy/build-sqlite.sh /usr/local/src/build-sqlite.sh
+COPY deploy/backport_evidence.py /usr/local/src/backport_evidence.py
 RUN sh /usr/local/src/build-sqlite.sh > /tmp/sqlite-build.log 2>&1 \
     || { failure=$?; tail -80 /tmp/sqlite-build.log; exit "$failure"; }
+RUN python /usr/local/src/backport_evidence.py sqlite3 /usr/local/src/build-sqlite.sh \
+    /patches /out/library.sha256 /out/security-evidence.json
 
 # The release installs the patched package from sqlite-builder. CI separately
 # compiles the upstream test harness against that same patched source tree.
@@ -36,12 +39,17 @@ RUN sh /usr/local/src/build-sqlite.sh test
 FROM os-base AS util-linux-builder
 COPY deploy/util-linux-backports/ /patches/
 COPY deploy/build-util-linux.sh /usr/local/src/build-util-linux.sh
+COPY deploy/backport_evidence.py /usr/local/src/backport_evidence.py
 RUN sh /usr/local/src/build-util-linux.sh > /tmp/util-linux-build.log 2>&1 \
     && { grep -Ei ' tests? passed|unsupported in docker environment' /tmp/util-linux-build.log | tail -20; } \
     || { failure=$?; grep -Ein 'error:|fatal:|undefined reference|permission denied|not found|FAILED|\*\*\* \[' /tmp/util-linux-build.log | head -60; \
          tail -25 /tmp/util-linux-build.log; exit "$failure"; }
+RUN python /usr/local/src/backport_evidence.py util-linux /usr/local/src/build-util-linux.sh \
+    /patches /out/libmount.sha256 /out/security-evidence.json
 
 FROM os-base AS runtime
+COPY --from=util-linux-builder /out/security-evidence.json /usr/share/verifier/backports/util-linux.json
+COPY --from=sqlite-builder /out/security-evidence.json /usr/share/verifier/backports/sqlite3.json
 RUN --network=none --mount=type=bind,from=util-linux-builder,source=/out,target=/run/util-linux-packages \
     set -eu; \
     DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends --no-remove /run/util-linux-packages/*.deb; \
@@ -77,6 +85,7 @@ COPY app/ui/calculation.py /app/app/ui/calculation.py
 COPY app/ui/claim_interpretation.py /app/app/ui/claim_interpretation.py
 COPY scripts/ /app/scripts/
 COPY deploy/*.py /app/deploy/
+COPY deploy/vulnerability-assessments.json /app/deploy/vulnerability-assessments.json
 RUN python -c "import streamlit, supabase, pymupdf, pdfplumber, torch, httpx, jsonschema; print('Dependency imports OK')" \
     && HF_HUB_OFFLINE=0 python deploy/warm_model.py \
     && python -m pip freeze --all > /app/deploy/installed-requirements.txt \

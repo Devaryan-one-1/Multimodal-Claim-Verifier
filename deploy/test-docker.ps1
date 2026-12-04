@@ -27,6 +27,7 @@ $auditFailure = $null
 $imageAuditFailure = $null
 $inventoryCompleted = $false
 $runtimeCompleted = $false
+$imageAssessment = $null
 
 function Invoke-Docker {
     param([string[]]$DockerArgs, [string]$CapturePath)
@@ -65,14 +66,14 @@ function Invoke-Compose {
 }
 
 function Invoke-ImageAudit {
-    param([string]$TargetImage, [switch]$LocalFixture)
+    param([string]$TargetImage, [switch]$LocalFixture, [bool]$PackageTestsPassed = $false)
     if ($ImageScanner -eq 'trivy') {
         # Public, version-pinned scanner: no Docker Hub account or customer keys.
         # The socket/report mounts are for the hosted Linux runner only.
         $scannerFailure = $null
         $report = if ($LocalFixture) { 'local-image-audit.json' } else { 'image-audit.json' }
-        # The local fixture report is informational. The cloud scan gates release.
-        $findingsExitCode = if ($LocalFixture) { '0' } else { '1' }
+        # Record every finding. Nonzero now means scanner execution failed;
+        # the separate evidence assessment gates every unresolved severity.
         try {
             Invoke-Docker -DockerArgs @('run', '--rm',
                 '--security-opt', 'no-new-privileges:true',
@@ -80,7 +81,7 @@ function Invoke-ImageAudit {
                 '--mount', ('type=bind,source=' + $record + ',target=/reports'),
                 'ghcr.io/aquasecurity/trivy:0.76.2', 'image', '--image-src', 'docker',
                 '--scanners', 'vuln', '--pkg-types', 'os,library', '--disable-telemetry',
-                '--exit-code', $findingsExitCode, '--ignorefile', '/dev/null', '--format', 'json', '--list-all-pkgs',
+                '--exit-code', '0', '--ignorefile', '/dev/null', '--format', 'json', '--list-all-pkgs',
                 '--output', "/reports/$report", $TargetImage)
         } catch { $scannerFailure = $_ }
         if (Test-Path -LiteralPath (Join-Path $record $report)) {
@@ -94,8 +95,7 @@ function Invoke-ImageAudit {
                 if ($null -ne $scannerFailure) { throw $scannerFailure }
                 return
             }
-            # Conversion still runs for a completed scan that found vulnerabilities.
-            # Its success never clears the original scanner's failure status.
+            # Preserve SARIF for the complete raw scan, including assessed findings.
             Invoke-Docker -DockerArgs @('run', '--rm', '--network', 'none',
                 '--security-opt', 'no-new-privileges:true',
                 '--mount', ('type=bind,source=' + $record + ',target=/reports'),
@@ -106,6 +106,24 @@ function Invoke-ImageAudit {
             throw 'Trivy returned success without the required JSON report.'
         }
         if ($null -ne $scannerFailure) { throw $scannerFailure }
+        $assessmentArgs = @('run', '--rm', '--network', 'none', '--read-only', '--user', '10001:10001',
+            '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges:true',
+            '--mount', ('type=bind,source=' + $record + ',target=/reports,readonly'),
+            '--entrypoint', 'python', $TargetImage, '-B', 'deploy/assess_vulnerabilities.py',
+            '--scan', '/reports/image-audit.json', '--inventory', '/reports/runtime-inventory.json',
+            '--image-id', $TargetImage)
+        if ($PackageTestsPassed) { $assessmentArgs += '--package-tests-passed' }
+        $assessmentPath = Join-Path $record 'image-assessment.json'
+        Invoke-Docker -DockerArgs $assessmentArgs -CapturePath $assessmentPath
+        $assessment = Get-Content -LiteralPath $assessmentPath -Raw | ConvertFrom-Json
+        if ($assessment.schema -ne 1 -or $assessment.image_id -ne $TargetImage) {
+            throw 'Missing or mismatched image assessment.'
+        }
+        $script:imageAssessment = $assessment.summary
+        Write-Host "Raw=$($assessment.summary.raw_findings) assessed=$($assessment.summary.assessed_findings) unresolved=$($assessment.summary.unresolved_findings)"
+        if ($assessment.summary.release_gate -ne 'passed' -or $assessment.summary.unresolved_findings -ne 0) {
+            throw 'Unresolved image vulnerabilities remain; see image-assessment.json.'
+        }
     } else {
         Invoke-Docker -DockerArgs @('scout', 'cves', '--exit-code', '--format', 'sarif',
             '--output', (Join-Path $record 'image-audit.sarif.json'), "local://$TargetImage")
@@ -154,7 +172,10 @@ try {
     Invoke-Compose -DockerArgs @('config', '--quiet')
     Invoke-Docker -DockerArgs @('build', '--pull', '--progress=plain', '--target', 'release', '-t', $image, '.')
     $passed.Add('Cloud release image built without Chroma; dependency imports/pip check/pinned model prediction passed')
-    Invoke-Docker -DockerArgs @('image', 'inspect', '--format', '{{.Id}}', $image)
+    $identityPath = Join-Path $record 'image-identity.json'
+    Invoke-Docker -DockerArgs @('image', 'inspect', '--format', '{{json .Id}}', $image) -CapturePath $identityPath
+    $imageId = Get-Content -LiteralPath $identityPath -Raw | ConvertFrom-Json
+    if ($imageId -notmatch '^sha256:[0-9a-f]{64}$') { throw 'Invalid built image identity.' }
     try {
         # Refresh the advisory check even if the runtime layers are cached.
         Invoke-Docker -DockerArgs @('build', '--progress=plain', '--no-cache-filter', 'security-audit', '--target', 'security-audit', '-t', "$image-audit", '.')
@@ -164,23 +185,22 @@ try {
         Write-Warning 'The audit failed. Release remains blocked; continuing isolated fixture diagnostics only. The final result will remain failed.'
     }
 
-    try {
-        Invoke-ImageAudit -TargetImage $image
-        $passed.Add('Image and base-OS vulnerability scan passed')
-    } catch {
-        $imageAuditFailure = $_.Exception.Message
-        Write-Warning 'Image/OS scan did not pass. Release remains blocked; continuing isolated fixture diagnostics only.'
-    }
-
     # Test the real native encryption dependency without generation/provider calls.
     $isolated = @('run', '--rm', '--network', 'none', '--read-only', '--user', '10001:10001',
                   '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges:true',
                   '--tmpfs', '/tmp:rw,nosuid,size=268435456,mode=1777', '--entrypoint', 'python')
     $inventoryPath = Join-Path $record 'runtime-inventory.json'
-    Invoke-Docker -DockerArgs ($isolated + @($image, '-B', 'deploy/runtime_inventory.py')) -CapturePath $inventoryPath
+    Invoke-Docker -DockerArgs ($isolated + @($imageId, '-B', 'deploy/runtime_inventory.py', '--image-id', $imageId)) -CapturePath $inventoryPath
     Get-Content -LiteralPath $inventoryPath -Raw | ConvertFrom-Json | Out-Null
     $inventoryCompleted = $true
     $passed.Add('Read-only cloud runtime inventory collected; applicability not inferred')
+    try {
+        Invoke-ImageAudit -TargetImage $imageId -PackageTestsPassed ($null -eq $auditFailure)
+        $passed.Add('Image and base-OS vulnerability scan passed')
+    } catch {
+        $imageAuditFailure = $_.Exception.Message
+        Write-Warning 'Image/OS assessment did not pass. Release remains blocked; continuing isolated fixture diagnostics only.'
+    }
     Invoke-Docker -DockerArgs ($isolated + @($image, '-B', 'deploy/container_smoke.py', 'cloud'))
     $passed.Add('Cloud image Chroma/pip absence, stripped privilege bits, exact package snapshot, native Postgres/encryption/PDF/PNG, scoped pgvector adapter (mocked DB) and offline non-root reranker passed')
 
@@ -197,7 +217,7 @@ try {
                           'test_customer_access.py', 'test_customer_account_security.py', 'test_customer_account_auth.py',
                           'test_customer_acceptance.py', 'test_customer_ui_refinements.py', 'test_customer_mobile_layout.py',
                           'test_customer_selection_diagnostics.py',
-                          'test_langgraph_prototype.py', 'test_langgraph_provider_retry.py', 'test_claim_parser.py', 'test_claim_pipeline.py', 'test_beta_information.py', 'test_beta_release.py', 'test_vercel_deployment.py', 'test_runtime_inventory.py', 'test_runtime_hardening.py', 'test_source_selection.py', 'test_chart_cropping.py', 'test_visual_extraction.py', 'test_visual_pipeline.py', 'test_processing_diagnostics.py', 'test_supabase_storage.py')) {
+                          'test_langgraph_prototype.py', 'test_langgraph_provider_retry.py', 'test_claim_parser.py', 'test_claim_pipeline.py', 'test_beta_information.py', 'test_beta_release.py', 'test_vercel_deployment.py', 'test_runtime_inventory.py', 'test_runtime_hardening.py', 'test_vulnerability_assessment.py', 'test_backport_evidence.py', 'test_source_selection.py', 'test_chart_cropping.py', 'test_visual_extraction.py', 'test_visual_pipeline.py', 'test_processing_diagnostics.py', 'test_supabase_storage.py')) {
         $mounts = @('--mount', $testMount)
         if ($pattern -eq 'test_vercel_deployment.py') {
             # Source contract files are inspection fixtures, not runtime assets.
@@ -262,6 +282,7 @@ try {
         audit_failure = $auditFailure
         image_security_audit = $(if ($null -ne $imageAuditFailure) { 'failed' } elseif ($passed.Contains('Image and base-OS vulnerability scan passed')) { 'passed' } else { 'not run' })
         image_security_scanner = $ImageScanner
+        image_assessment = $imageAssessment
         image_audit_failure = $imageAuditFailure
         runtime_inventory_completed = $inventoryCompleted
         runtime_checks_completed = $runtimeCompleted
