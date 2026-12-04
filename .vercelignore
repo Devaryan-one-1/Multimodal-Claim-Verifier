@@ -42,6 +42,7 @@ app/ui/**
 !scripts/beta_status.py
 !deploy
 !deploy/*.py
+!deploy/vulnerability-assessments.json
 !deploy/build-openssl.sh
 !deploy/build-util-linux.sh
 !deploy/util-linux-backports
