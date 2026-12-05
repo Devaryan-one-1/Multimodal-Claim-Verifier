@@ -32,7 +32,7 @@ jobs:
           [System.Management.Automation.Language.Parser]::ParseFile(
             (Join-Path $PWD 'deploy/test-docker.ps1'), [ref]$tokens, [ref]$parseErrors) | Out-Null
           if ($parseErrors.Count) { throw ($parseErrors | Out-String) }
-          foreach ($pattern in @('test_vulnerability_assessment.py', 'test_backport_evidence.py', 'test_runtime_inventory.py')) {
+          foreach ($pattern in @('test_vulnerability_assessment.py', 'test_backport_evidence.py', 'test_runtime_inventory.py', 'test_acl_root.py')) {
             python3 -B -m unittest discover -s tests -p $pattern -v
             if ($LASTEXITCODE -ne 0) { throw "Evidence tests failed: $pattern" }
           }

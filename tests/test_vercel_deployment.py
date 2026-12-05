@@ -151,10 +151,11 @@ class PackageAndLaunchContractTests(unittest.TestCase):
         self.assertNotIn("chromadb==", production)
         self.assertIn("chromadb==", local)
         self.assertIn("FROM runtime AS local-release", docker)
-        self.assertIn("FROM runtime AS cloud-runtime", docker)
+        self.assertIn("FROM runtime AS cloud-runtime-build", docker)
+        self.assertIn("FROM scratch AS cloud-runtime", docker)
         self.assertEqual([line for line in docker.splitlines() if line.startswith("FROM ")][-1],
                          "FROM cloud-runtime AS release")
-        self.assertNotIn("pip install", docker.split("FROM runtime AS cloud-runtime")[1].split("FROM cloud-runtime AS security-audit")[0])
+        self.assertNotIn("pip install", docker.split("FROM scratch AS cloud-runtime")[1].split("FROM cloud-runtime AS security-audit")[0])
 
     def test_worker_starts_disabled_and_uses_supervisor_entrypoint(self):
         config = json.loads((PROJECT/"vercel.json").read_text())

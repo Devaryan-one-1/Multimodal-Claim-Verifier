@@ -114,7 +114,7 @@ USER root
 RUN python -m pip install --no-cache-dir pip-audit==2.9.0 \
     && python scripts/dependency_audit.py
 
-FROM runtime AS cloud-runtime
+FROM runtime AS cloud-runtime-build
 ENV CUSTOMER_STORAGE=supabase BETA_PRODUCTION=1 CUSTOMER_MAX_UPLOAD_MB=4 \
     CUSTOMER_CACHE_ROOT=/tmp/claim-verifier-cache \
     CLAIM_VERIFIER_LOG_DIR=/tmp/claim-verifier-logs PORT=8501
@@ -134,18 +134,47 @@ RUN python -c "from importlib.util import find_spec; from importlib.metadata imp
     && python deploy/runtime_hardening.py snapshot \
     && find /usr -xdev -type f -perm /6000 -exec chmod a-s '{}' + \
     && python deploy/runtime_hardening.py check
+RUN python deploy/assemble_cloud_root.py /cloud-root
+
+# Begin with an empty filesystem: no libacl1, and no consumer left behind with
+# a missing shared library. Build, local/backup and release have distinct roots.
+FROM scratch AS cloud-runtime
+COPY --from=cloud-runtime-build /cloud-root/ /
+COPY --from=cloud-runtime-build /usr/local/ /usr/local/
+COPY --from=cloud-runtime-build /opt/verifier-models/ /opt/verifier-models/
+COPY --from=cloud-runtime-build /app/ /app/
+ENV PATH=/usr/local/bin:/usr/bin:/bin LANG=C.UTF-8 \
+    PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 \
+    HF_HOME=/opt/verifier-models HF_HUB_OFFLINE=1 HF_HUB_DISABLE_TELEMETRY=1 \
+    TOKENIZERS_PARALLELISM=false ANONYMIZED_TELEMETRY=false \
+    OMP_NUM_THREADS=2 OPENBLAS_NUM_THREADS=2 MKL_NUM_THREADS=2 \
+    RERANK_MODEL_NAME=cross-encoder/ms-marco-MiniLM-L6-v2 \
+    RERANK_MODEL_REVISION=233902d25c440f23af6f7d6e94d2946bac0bee0a \
+    CUSTOMER_STORAGE=supabase BETA_PRODUCTION=1 CUSTOMER_MAX_UPLOAD_MB=4 \
+    CUSTOMER_CACHE_ROOT=/tmp/claim-verifier-cache \
+    CLAIM_VERIFIER_LOG_DIR=/tmp/claim-verifier-logs PORT=8501
+WORKDIR /app
+RUN ["/usr/sbin/ldconfig", "/usr/local/lib"]
+RUN --network=none ["python", "-c", "import ssl, bz2, lzma, sqlite3, ctypes, readline, uuid; assert ssl.create_default_context().cert_store_stats()['x509_ca'] > 0"]
 USER 10001:10001
+ENTRYPOINT ["python", "deploy/entrypoint.py"]
+CMD ["web"]
+
+# readelf stays in the build stage; inspect every ELF, including wheel payloads.
+FROM util-linux-builder AS acl-runtime-check
+COPY deploy/check_acl_root.py /check_acl_root.py
+RUN --network=none --mount=type=bind,from=cloud-runtime,source=/,target=/image \
+    python /check_acl_root.py /image > /acl-check.txt && cat /acl-check.txt
 
 FROM cloud-runtime AS security-audit
-USER root
+USER 0:0
 COPY --from=sqlite-regression /out/regression-passed /tmp/sqlite-regression-passed
-# Installer/audit tooling lives only in this separate build target.
-RUN python -m venv /opt/verifier-audit \
-    && /opt/verifier-audit/bin/python -m pip install --no-cache-dir --upgrade pip==26.3 \
-    && /opt/verifier-audit/bin/python -m pip install --no-cache-dir pip-audit==2.9.0 \
-    && /opt/verifier-audit/bin/python scripts/dependency_audit.py
+RUN ["python", "-m", "venv", "/opt/verifier-audit"]
+RUN ["/opt/verifier-audit/bin/python", "-m", "pip", "install", "--no-cache-dir", "--upgrade", "pip==26.3"]
+RUN ["/opt/verifier-audit/bin/python", "-m", "pip", "install", "--no-cache-dir", "pip-audit==2.9.0"]
+RUN ["/opt/verifier-audit/bin/python", "scripts/dependency_audit.py"]
 
 FROM cloud-runtime AS release
+COPY --from=acl-runtime-check /acl-check.txt /usr/share/verifier/acl-check.txt
 EXPOSE 8501
-# Verify the packaged cloud workflow without credentials or access to a database.
-RUN --network=none PYTHONPATH=/app/app python -c "from pilot.cloud_graph import JobSaver; from pipelines.langgraph_review import build_graph; from retrieval.cloud_vectors import Collection; build_graph(None)"
+RUN --network=none ["python", "-c", "import sys; sys.path.insert(0, '/app/app'); from pilot.cloud_graph import JobSaver; from pipelines.langgraph_review import build_graph; from retrieval.cloud_vectors import Collection; build_graph(None)"]
