@@ -51,6 +51,13 @@ def validate(scan, inventory, image_id, policy):
     require(isinstance(results, list) and results and
             any(r.get('Type') == 'debian' and r.get('Class') == 'os-pkgs' for r in results),
             'Missing Debian scan results')
+    if inventory['os_packages'].get('provider') == 'cloud-root':
+        expected = {f"{name}@{p['version']}" for name, p in indexed.items()}
+        observed = {p['ID'] for r in results if r.get('Type') == 'debian' and r.get('Class') == 'os-pkgs'
+                    for p in r.get('Packages', [])}
+        require(observed == expected and {'libc6', 'libssl3t64', 'libsqlite3-0'} <= indexed.keys(),
+                'Incomplete Debian scan of the release filesystem')
+        require('libacl1' not in indexed, 'Cloud runtime must not contain libacl1')
     for result in results:
         findings = result.get('Vulnerabilities', [])
         require(isinstance(findings, list), 'Invalid vulnerabilities array')

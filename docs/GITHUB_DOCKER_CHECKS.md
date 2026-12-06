@@ -66,6 +66,26 @@ its current build/test evidence. Adding a rule is a security-policy change.
 CI container controls still do not establish the eventual hosted runtime's
 controls, and a passing assessment alone does not authorize deployment.
 
+## Cloud runtime and CVE-2026-54369
+
+Trixie still ships the affected libacl1. [Debian’s advisory](https://security-tracker.debian.org/tracker/CVE-2026-54369)
+discourages cherry-picking the new ABI. [SUSE shipped ACL 2.4.0](https://www.suse.com/support/update/announcement/2026/suse-su-202623726-1/)
+and notes that callers have to adopt the new descriptor-based interfaces.
+The verifier does not need OS ACL administration. Its cloud release is built
+from an empty root with selected installed Trixie packages, the tested
+Python environment, the pinned model, and application files. It ships neither
+libacl1 nor the OS administration utilities that require it. Builders and the
+separate local fixture keep their ordinary Debian environments.
+
+The final build inspects all ELF files (including Python wheel payloads) for
+ACL SONAMEs and dynamic dependencies. Missing or renamed libraries cannot be
+hidden just by dropping dpkg metadata. The release retains the original dpkg
+status records and file lists for its selected packages; CI compares Trivy's
+full Debian package IDs to an independently generated build inventory. The
+raw scan and all unresolved severities still gate release. If a native
+dependency is added, verify the library closure and smoke-test the complete
+application; do not add a scanner exception to make a smaller image pass.
+
 ## First run
 
 1. Review and commit the latest application/deployment files together with

@@ -19,4 +19,6 @@ langgraph==1.2.24
 langgraph-checkpoint-postgres==3.2.1
 jsonschema==4.26.0
 torch==2.14.0
+# The CPU torch index supplies an older filelock; pin the runtime copy from PyPI.
+filelock==4.3.3
 setuptools==84.1.0

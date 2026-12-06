@@ -84,6 +84,14 @@ def python_packages():
 
 
 def os_packages():
+    # The serving root has no package manager. Its catalog is written from the
+    # selected builder packages; CI independently checks Trivy's dpkg records.
+    catalog = Path('/usr/share/verifier/cloud-packages.json')
+    if catalog.is_file():
+        try:
+            return {"available": True, "provider": "cloud-root", "packages": json.loads(catalog.read_bytes())}
+        except (OSError, ValueError) as exc:
+            return {"available": False, "error_type": type(exc).__name__}
     binary = shutil.which("dpkg-query")
     if not binary:
         return {"available": False}
