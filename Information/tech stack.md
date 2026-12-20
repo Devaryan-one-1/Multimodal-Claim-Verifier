@@ -1,4 +1,4 @@
-﻿# Tech stack
+# Tech stack
 
 Reviewed 30 November 2026. The Multimodal Financial Claim Verifier is a Python application with two Streamlit entry points and a separate customer job worker. The source is in the [application repository](../).
 
@@ -11,9 +11,10 @@ Reviewed 30 November 2026. The Multimodal Financial Claim Verifier is a Python a
 | Local persistence | Customer control records use SQLite, documents and extraction artifacts use local files, and Chroma stores vectors. The internal dashboard uses local document artifacts and the local retrieval stack. [Customer store](../app/pilot/store.py) · [Local dependency manifest](../requirements-local.txt) |
 | Cloud persistence and identity | Supabase Auth supplies customer identity. Supabase Postgres and Psycopg handle customer records and jobs. pgvector stores embeddings, and Supabase Storage holds PDFs and derived artifacts in private object storage. The Python `cryptography` package protects saved customer model connections. [Auth](../app/pilot/auth.py) · [Supabase storage overview](../docs/SUPABASE_STORAGE.md) · [Model connections](../app/pilot/model_connections.py) |
 | Job execution | The Python supervisor runs one child job at a time. The custom runner uses application checkpoints. The optional LangGraph runner uses a SQLite checkpointer in local mode or a Postgres checkpointer in Supabase mode. [Supervisor](../app/pilot_worker.py) · [Job execution](../app/pilot_task.py) · LangGraph |
-| Building and checking | Docker provides separate cloud and local images. Compose includes web, worker, backup and optional Caddy HTTPS services. GitHub Actions runs container smoke, dependency and Trivy image checks. Python unittest covers application and integration scenarios. Vercel configuration exists for a trial. [Dockerfile](../Dockerfile) · [Compose](../deploy/compose.yaml) · [CI workflow](../.github/workflows/docker-checks.yml) · [Tests](../tests/) |
+| Building and checking | Docker provides separate cloud and local images. Compose includes web, worker, backup and optional Caddy HTTPS services. GitHub Actions runs container smoke, dependency and Trivy image checks. Python unittest covers application and integration scenarios. Vercel Container and Daemons host the protected demo's dashboard and worker. [Dockerfile](../Dockerfile) · [Compose](../deploy/compose.yaml) · [CI workflow](../.github/workflows/docker-checks.yml) · [Tests](../tests/) · [Deployment evidence](status.md) |
 
 ## Dependency profiles
 
 - The general and customer development manifests install compatible version ranges. The production manifest pins release dependencies. The local image adds Chroma, and the local LangGraph manifest adds its SQLite checkpointer. [General](../requirements.txt) · [Customer development](../requirements-customer.txt) · [Production](../requirements-production.txt) · [Local](../requirements-local.txt) · Local LangGraph
+- The checkpoint implementation uses `langgraph-checkpoint-postgres` and Psycopg in Supabase mode and `langgraph-checkpoint-sqlite` in local mode. Supabase requires the private checkpoint schema before a LangGraph worker can dequeue jobs. [Production dependencies](../requirements-production.txt) · Local dependencies · Checkpoint setup
 - The retained CI runtime inventory confirms Debian 13, Python 3.12 and the presence of Streamlit, PyTorch and Psycopg in the sampled cloud image. It describes that image and its check environment. See [status](status.md#evidence-and-scope) for the artifact review and current release boundaries.

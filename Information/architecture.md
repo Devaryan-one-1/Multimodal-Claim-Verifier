@@ -1,4 +1,4 @@
-﻿# Architecture
+# Architecture
 
 Reviewed 30 November 2026. The internal and customer interfaces share document and verification logic. Customer jobs run in a separate worker and persist their progress and results to the selected storage backend.
 
@@ -51,4 +51,10 @@ flowchart LR
 
 The custom and LangGraph runners share verification functions. LangGraph checkpoints each subclaim and can resume a failed evidence branch while preserving completed branches. The worker records its runner and storage selection for retries and checks that the saved job still matches the application revision and relevant inputs. [Storage overview](../docs/SUPABASE_STORAGE.md) · Runner design · [Worker task](../app/pilot_task.py)
 
-The cloud Docker build targets the Supabase customer path. The local Docker build adds Chroma and supports fixture and restore checks. The repository's Vercel trial configuration keeps worker capacity at zero. See [status](status.md) for deployment evidence and open gates. [Dockerfile](../Dockerfile) · [Vercel configuration](../vercel.json)
+Supabase stores LangGraph checkpoints in the private `verifier_graph` schema. Checkpoint writes require workspace membership and the active job attempt. The worker retains paused checkpoints for retry and clears completed subclaim state when it publishes the result. Checkpoint storage · Runner design
+
+The OpenRouter gateway routes claim parsing and reporting-period selection to a fixed interpretation model. Evidence checks have their own model selection. If the provider supplies a retry delay, the job store uses it to determine when the request can be retried. [Model routing](../app/services/model_gateway.py) · [Retry timing](../app/pilot/store.py)
+
+The supervisor and monitor read the same job timeout setting. The supervisor measures an attempt's elapsed runtime with a monotonic clock. The monitor reads the most recent saved progress for each running job and warns once the oldest progress exceeds the timeout plus a 30-second grace period. Shared timeout · [Operator guide](../docs/BETA_INFORMATION.md#operator-checks-during-beta)
+
+The cloud Docker build targets the Supabase customer path. The local Docker build adds Chroma and supports fixture and restore checks. The protected Vercel demo serves the Streamlit dashboard and runs a separate worker in Dublin. Vercel Authentication controls access to the deployment, and Supabase Auth controls access to application workspaces. The worker uses Supabase for its exclusive lock, queue, heartbeat and LangGraph checkpoints. The repository config sets zero instances, and a Vercel scaling override runs one demo instance. [Dockerfile](../Dockerfile) · [Vercel configuration](../vercel.json) · [Deployment evidence](status.md)
