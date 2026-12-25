@@ -14,7 +14,7 @@ concurrency:
 jobs:
   docker-checks:
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 120
     steps:
       - name: Check out source
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
@@ -39,6 +39,7 @@ jobs:
             ${{ steps.checks.outputs.record }}/docker.log
             ${{ steps.checks.outputs.record }}/image-audit.sarif.json
             ${{ steps.checks.outputs.record }}/image-audit.json
+            ${{ steps.checks.outputs.record }}/local-image-audit.json
             ${{ steps.checks.outputs.record }}/runtime-inventory.json
           include-hidden-files: true
           if-no-files-found: warn

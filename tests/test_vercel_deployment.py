@@ -18,7 +18,7 @@ PROJECT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(PROJECT))
 sys.path.insert(0, str(PROJECT / "app"))
 from deploy import entrypoint, preflight
-from pilot import store
+from backend.storage import store
 
 
 def cloud_config():
@@ -45,7 +45,7 @@ class CloudStartupTests(unittest.TestCase):
             marker = MagicMock()
             marker.is_file.return_value = True
             with self.subTest(mode=mode), patch.object(preflight, "CLOUD_ONLY_MARKER", marker), \
-                    patch("pilot.cloud_db.initialize") as initialize:
+                    patch("backend.storage.cloud_db.initialize") as initialize:
                 errors = preflight.check(config)
                 self.assertIn("local fallback is disabled", "\n".join(errors))
                 initialize.assert_not_called()
@@ -110,17 +110,17 @@ class UploadLimitTests(unittest.TestCase):
 
 class CloudVectorDispatchTests(unittest.TestCase):
     def test_real_pgvector_adapter_is_selected_with_chroma_unavailable(self):
-        runtime = types.ModuleType("services.runtime")
+        runtime = types.ModuleType("backend.services.runtime")
         for name in ("client", "normalize", "read", "retry", "write"):
             setattr(runtime, name, MagicMock())
         runtime.digest = lambda text: hashlib.sha256(text.encode()).hexdigest()
         genai = types.ModuleType("google.genai")
         genai.types = types.SimpleNamespace()
-        spec = importlib.util.spec_from_file_location("retrieval.embeddings", PROJECT/"app/retrieval/embeddings.py")
+        spec = importlib.util.spec_from_file_location("backend.retrieval.embeddings", PROJECT/"app/backend/retrieval/embeddings.py")
         embeddings = importlib.util.module_from_spec(spec)
         with ExitStack() as stack:
-            stack.enter_context(patch.dict(sys.modules, {"services.runtime": runtime, "google.genai": genai,
-                                                        "retrieval.embeddings": embeddings, "chromadb": None}))
+            stack.enter_context(patch.dict(sys.modules, {"backend.services.runtime": runtime, "google.genai": genai,
+                                                        "backend.retrieval.embeddings": embeddings, "chromadb": None}))
             stack.enter_context(patch.dict(os.environ, {"GEMINI_EMBEDDING_MODEL": "gemini-embedding-001",
                                                         "GEMINI_EMBEDDING_DIMENSIONS": "768"}))
             spec.loader.exec_module(embeddings)
@@ -168,9 +168,9 @@ class PackageAndLaunchContractTests(unittest.TestCase):
                 self.assertIn("app/main.py", patterns)
                 self.assertIn("!supabase/storage_schema.sql", patterns)
                 for line in (PROJECT/"Dockerfile").read_text().splitlines():
-                    if line.startswith("COPY app/ui/"):
+                    if line.startswith("COPY app/frontend/shared/"):
                         source = line.split()[1]
-                        self.assertIn("!" + source, patterns[patterns.index("app/ui/**") + 1:])
+                        self.assertIn("!" + source, patterns[patterns.index("app/frontend/shared/**") + 1:])
 
 
 if __name__ == "__main__":

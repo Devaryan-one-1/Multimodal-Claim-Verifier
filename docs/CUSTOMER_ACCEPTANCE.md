@@ -39,7 +39,7 @@ Create a separate JSONL file from human-reviewed claims on previously unseen rep
 This is a schema example, not an actual measured result. For service failures use status='failed'; they are counted in completion coverage but excluded from verdict metrics. Provide cost only when measured, never infer zero from missing usage.
 
 ```bash
-python app/pilot/benchmark.py path/to/held_out_predictions.jsonl
+python app/backend/evaluation/benchmark.py path/to/held_out_predictions.jsonl
 ```
 
 The script reports four-class precision/recall/F1, macro F1, false-supported count, false-support rate among non-supported gold, false-discovery rate among supported predictions, abstention, completion, median/P95 latency and observed cost with measurement coverage. Inspect denominators, keep errors separate and preserve model/code/document versions with the dataset.

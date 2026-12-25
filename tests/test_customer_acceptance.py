@@ -11,8 +11,9 @@ from unittest.mock import MagicMock, patch
 import test_customer_beta as fixtures
 import test_customer_account_security as security
 import test_customer_account_auth as account
-from pilot import store, private_media
-from pilot.exports import exports
+from backend.storage import store
+from frontend.customer import private_media
+from backend.reviews.exports import exports
 
 
 class HistoryExportAcceptanceTests(unittest.TestCase):
@@ -23,7 +24,7 @@ class HistoryExportAcceptanceTests(unittest.TestCase):
         pil = types.ModuleType("PIL")
         pil.Image, pil.ImageDraw = MagicMock(), MagicMock()
         self.stack.enter_context(patch.dict(sys.modules, {"streamlit": self.st, "pymupdf": types.ModuleType("pymupdf"), "PIL": pil}))
-        self.ui = fixtures.load_module(self.stack, "_history_acceptance_ui", fixtures.APP/"pilot/ui.py")
+        self.ui = fixtures.load_module(self.stack, "_history_acceptance_ui", fixtures.APP/"frontend/customer/ui.py")
 
     def save_result(self, result=None, status="complete"):
         with store.db() as c:
@@ -162,10 +163,10 @@ class HistoryExportAcceptanceTests(unittest.TestCase):
         self.assertNotIn("customer_selected_review", self.st.session_state)
 
     def test_new_saved_note_changes_the_ui_download_revision(self):
-        calculation = types.ModuleType("ui.calculation")
+        calculation = types.ModuleType("frontend.shared.calculation")
         calculation.comparison_summary = MagicMock(return_value={})
         calculation.render_calculation = MagicMock()
-        with patch.dict(sys.modules, {"ui.calculation": calculation}), patch.object(self.ui, "viewer"), patch.object(private_media, "download") as download:
+        with patch.dict(sys.modules, {"frontend.shared.calculation": calculation}), patch.object(self.ui, "viewer"), patch.object(private_media, "download") as download:
             self.ui.review_detail(self.access, store.get_job(self.access, self.job), "review")
             original = download.call_args_list[0].kwargs["revision"]
             store.decide(self.access, self.job, 0, "unreviewed", "New saved note")

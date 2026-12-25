@@ -25,8 +25,8 @@ import test_customer_worker as tasks
 PROJECT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(PROJECT))
 from deploy import preflight, healthcheck
-from pilot.pdf_limits import check_pages, PDFLimitError
-from pilot import store
+from backend.documents.pdf_limits import check_pages, PDFLimitError
+from backend.storage import store
 from scripts.dependency_audit import normalized_requirements
 
 # Exact sentence checked against the saved Apple source, physical PDF page 9.
@@ -195,12 +195,12 @@ class WorkerPDFReleaseTests(unittest.TestCase):
         tasks.CustomerWorkerTests.setUp(self)
 
     def test_worker_rechecks_pdf_limits_before_processing(self):
-        pipeline = types.ModuleType("pipelines.document_pipeline")
+        pipeline = types.ModuleType("backend.pipelines.document_pipeline")
         pipeline.process_document = MagicMock()
         with store.db() as c:
             c.execute("UPDATE jobs SET kind='process',payload=? WHERE id=?",
                       (json.dumps({"document_id": self.doc, "options": {}}), self.job))
-        with patch.dict(sys.modules, {"pipelines.document_pipeline": pipeline}), patch.object(self.task, "check_pdf", side_effect=PDFLimitError("oversized")):
+        with patch.dict(sys.modules, {"backend.pipelines.document_pipeline": pipeline}), patch.object(self.task, "check_pdf", side_effect=PDFLimitError("oversized")):
             row = tasks.CustomerWorkerTests.run_job(self)
         pipeline.process_document.assert_not_called()
         self.assertEqual(row["status"], "failed")
@@ -256,7 +256,7 @@ class DeploymentConfigurationTests(unittest.TestCase):
             encoder.CrossEncoder = MagicMock()
             stack.enter_context(patch.dict(sys.modules, {"sentence_transformers": encoder}))
             stack.enter_context(patch.dict(os.environ, {"RERANK_MODEL_NAME": "public/model", "RERANK_MODEL_REVISION": "a"*40, "HF_HUB_OFFLINE": "1"}))
-            reranker = financial.load_module(stack, "_release_reranker", PROJECT/"app/retrieval/reranker.py")
+            reranker = financial.load_module(stack, "_release_reranker", PROJECT/"app/backend/retrieval/reranker.py")
             self.assertIs(reranker._get_model(), reranker._get_model())
             encoder.CrossEncoder.assert_called_once_with("public/model", revision="a"*40, trust_remote_code=False,
                                                         device="cpu", local_files_only=True, model_kwargs={"use_safetensors": True})
@@ -311,6 +311,43 @@ class WorkerShutdownTests(unittest.TestCase):
                 self.worker.main(threading.Event())
         with store.db() as c:
             self.assertEqual(c.execute("SELECT status FROM jobs WHERE id=?", (self.job,)).fetchone()[0], "paused")
+
+    def test_worker_pauses_at_default_and_configured_deadline(self):
+        for setting, timeout in ((None, 3600), ("1800", 1800)):
+            with self.subTest(setting=setting), patch.dict(os.environ, {"CUSTOMER_STORAGE": "local"}):
+                if setting is None:
+                    os.environ.pop("CUSTOMER_JOB_TIMEOUT_SECONDS", None)
+                else:
+                    os.environ["CUSTOMER_JOB_TIMEOUT_SECONDS"] = setting
+                with store.db() as c:
+                    c.execute("UPDATE jobs SET status='queued',result='{}' WHERE id=?", (self.job,))
+                stop = threading.Event()
+                elapsed = 0
+                termination_times = []
+                ticks = iter((timeout - 1, timeout, timeout + 1))
+                child = MagicMock()
+                child.poll.return_value = None
+                child.terminate.side_effect = lambda: termination_times.append(elapsed)
+
+                def advance_clock(_):
+                    nonlocal elapsed
+                    tick = next(ticks, None)
+                    if termination_times or tick is None:
+                        stop.set()
+                    else:
+                        elapsed = tick
+
+                clock = types.SimpleNamespace(time=lambda: 10000 + elapsed, monotonic=lambda: elapsed)
+                with (patch.object(self.worker, "time", clock),
+                      patch.object(self.worker.subprocess, "Popen", return_value=child),
+                      patch.object(stop, "wait", side_effect=advance_clock)):
+                    self.worker.main(stop)
+
+                self.assertEqual(termination_times, [timeout])
+                with store.db() as c:
+                    row = c.execute("SELECT status,result FROM jobs WHERE id=?", (self.job,)).fetchone()
+                self.assertEqual(row["status"], "paused")
+                self.assertEqual(json.loads(row["result"])["failure"]["code"], "worker_timeout")
 
 
 if __name__ == "__main__":

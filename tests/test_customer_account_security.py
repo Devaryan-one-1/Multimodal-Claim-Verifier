@@ -12,8 +12,10 @@ from unittest.mock import MagicMock, patch
 
 import test_customer_access as access_fixtures
 from test_customer_beta import APP, StreamlitFixture, RerunPage
-from pilot import private_media, store, model_connections
-from pilot.exports import exports
+from frontend.customer import private_media
+from backend.storage import store
+from backend.accounts import model_connections
+from backend.reviews.exports import exports
 
 
 class Links(HTMLParser):
@@ -209,7 +211,7 @@ class PrivateDeliveryTests(unittest.TestCase):
         self.assertIn("data:application/pdf;base64,", component.html.call_args.args[0])
 
     def test_customer_ui_does_not_register_native_public_media(self):
-        tree = ast.parse((APP / "pilot/ui.py").read_text(encoding="utf-8"))
+        tree = ast.parse((APP / "frontend/customer/ui.py").read_text(encoding="utf-8"))
         native_calls = [n.func.attr for n in ast.walk(tree) if isinstance(n, ast.Call) and
                         isinstance(n.func, ast.Attribute) and n.func.attr in {"image", "download_button"} and
                         isinstance(n.func.value, ast.Name) and n.func.value.id != "private_media"]

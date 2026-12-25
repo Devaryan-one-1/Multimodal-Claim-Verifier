@@ -14,7 +14,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]/"app"))
 def main():
     from streamlit.testing.v1 import AppTest
     from streamlit.proto.TextInput_pb2 import TextInput
-    from pilot import store
+    from backend.storage import store
 
     with tempfile.TemporaryDirectory(prefix="customer-ui-fixture-") as root, patch.dict(os.environ, {"CUSTOMER_DATA_ROOT": root}):
         store.initialize()
@@ -39,8 +39,8 @@ import time
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 import streamlit as st
-from pilot import auth, ui
-from pilot.responsive import apply_layout
+from frontend.customer import auth, ui
+from frontend.customer.responsive import apply_layout
 apply_layout()
 session = SimpleNamespace(access_token='fixture-access', refresh_token='fixture-refresh', expires_at=time.time()+1800)
 user = SimpleNamespace(id='fixture-subject', email_confirmed_at='2026-01-01', deleted_at=None, is_anonymous=False, banned_until=None)
@@ -69,8 +69,8 @@ st.text('Selected workspace: '+access.workspace)
 
         drafts = AppTest.from_string('''
 import streamlit as st
-from pilot import ui
-from pilot.responsive import apply_layout, navigation
+from frontend.customer import ui
+from frontend.customer.responsive import apply_layout, navigation
 apply_layout()
 area = navigation('customer_fixture_')
 if area == 'Reviews':
@@ -102,7 +102,8 @@ if area == 'Reviews':
         preview = AppTest.from_string('''
 import time
 import streamlit as st
-from pilot import store, ui
+from backend.storage import store
+from frontend.customer import ui
 access = store.Access('fixture', 'a'*32, time.time()+300)
 st.session_state.setdefault('customer_identity', access.principal)
 st.session_state.setdefault('customer_workspace', access.workspace)
@@ -120,7 +121,8 @@ ui.viewer(access, result, 'preview_', versions={source['id']:source['sha']})
         page_jump = AppTest.from_string('''
 import json, time
 import streamlit as st
-from pilot import store, ui
+from backend.storage import store
+from frontend.customer import ui
 access = store.Access('fixture', 'a'*32, time.time()+300)
 st.session_state.setdefault('customer_identity', access.principal)
 st.session_state.setdefault('customer_workspace', access.workspace)
@@ -158,8 +160,9 @@ ui.review_detail(access, job, 'page_jump_')
 import streamlit as st
 import time
 from unittest.mock import patch
-from pilot import store, ui
-from pilot.responsive import navigation
+from backend.storage import store
+from frontend.customer import ui
+from frontend.customer.responsive import navigation
 access = store.Access('fixture', 'a'*32, time.time()+300)
 key = 'customer_'+access.workspace+'_'
 st.session_state.setdefault('customer_identity', access.principal)
@@ -192,8 +195,9 @@ else:
         download = AppTest.from_string('''
 import hashlib, json, time
 import streamlit as st
-from pilot import store, private_media
-from pilot.exports import exports
+from backend.storage import store
+from frontend.customer import private_media
+from backend.reviews.exports import exports
 access = store.Access('fixture', 'a'*32, time.time()+300)
 st.session_state.setdefault('customer_identity', access.principal)
 st.session_state.setdefault('customer_workspace', access.workspace)

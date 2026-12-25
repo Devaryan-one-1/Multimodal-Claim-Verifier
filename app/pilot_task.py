@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import hashlib
+from functools import partial
 import json
 import os
 import shutil
@@ -11,12 +12,12 @@ from pathlib import Path
 
 PROJECT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(PROJECT / "app"))
-from pilot.store import Access, authorize, db, document, file_path, uid, workspace_dir
-from services.observability import event, model_call_summary
-from pilot.model_connections import ModelConnectionError, credentials_for_job
-from pilot.pdf_limits import check_pdf
-from services.failure_details import describe_failure
-from pilot.cloud_db import enabled as cloud_enabled
+from backend.storage.store import Access, authorize, db, document, file_path, uid, workspace_dir
+from backend.services.observability import event, model_call_summary
+from backend.accounts.model_connections import ModelConnectionError, credentials_for_job
+from backend.documents.pdf_limits import check_pdf
+from backend.services.failure_details import describe_failure
+from backend.storage.cloud_db import enabled as cloud_enabled
 
 
 def code_version():
@@ -40,7 +41,7 @@ def run(job_id, token):
     request_calls = []
     last_stage = "Starting"
 
-    def save(status="running", stage="Working", result=None, *, document_ready=None):
+    def save(status="running", stage="Working", result=None, *, document_ready=None, graph_thread=None):
         with db() as c:
             if document_ready is not None and not cloud_enabled():
                 c.execute("BEGIN IMMEDIATE")
@@ -53,6 +54,9 @@ def run(job_id, token):
                 c.execute("UPDATE documents SET status='ready',metadata=? WHERE id=? AND workspace=?", (json.dumps(metadata),doc_id,access.workspace))
             visible_result = result if result is not None else {"results": checkpoint.get("results", [])}
             c.execute("UPDATE jobs SET status=?,stage=?,result=?,checkpoint=?,updated=? WHERE id=? AND run_token=?", (status, stage, json.dumps(visible_result, default=str), json.dumps(checkpoint, default=str), time.time(), job_id, token))
+            if graph_thread is not None:
+                from backend.storage.cloud_graph import delete_saved_checkpoint
+                delete_saved_checkpoint(c.connection, graph_thread)
 
     class Reporter:
         footnote_state = None
@@ -83,7 +87,7 @@ def run(job_id, token):
                  {"results": checkpoint.get("results", []), "failure": describe_failure(kind="code_changed")})
             return
         checkpoint["code_version"] = version
-        from services.model_gateway import configuration_snapshot, capture_calls, configure
+        from backend.services.model_gateway import configuration_snapshot, capture_calls, configure
         if row["kind"] in {"process", "verify"}:
             key, selected = credentials_for_job(access, payload)
             # This process runs one job. Never set customer credentials in the UI or supervisor.
@@ -97,10 +101,10 @@ def run(job_id, token):
             return
         checkpoint["models"] = config
         if cloud_enabled() and row["kind"] in {"process", "verify"}:
-            from pilot.cloud_files import hydrate
+            from backend.storage.cloud_files import hydrate
             hydrate(access, [payload["document_id"]] if row["kind"] == "process" else payload["documents"])
         if row["kind"] == "process":
-            from pipelines.document_pipeline import process_document
+            from backend.pipelines.document_pipeline import process_document
             doc_id = payload["document_id"]
             with db() as c:
                 source = document(c, access, doc_id)
@@ -114,12 +118,28 @@ def run(job_id, token):
                 finally:
                     request_calls = list(calls[start:])
             if cloud_enabled():
-                from pilot.cloud_files import publish
+                from backend.storage.cloud_files import publish
                 publish(access,doc_id,job_id,token)
             save("complete", "Document ready", {"document_id": doc_id, "model_calls": [model_call_summary(x) for x in request_calls]},
                  document_ready=(doc_id,result))
         elif row["kind"] == "verify":
-            from pipelines.verification_pipeline import _verify_one, prepare_verification
+            from backend.verification.pipeline import _verify_one, prepare_verification
+            runner = checkpoint.get("runner")
+            if runner is None:
+                runner = ("langgraph" if "parsed" not in checkpoint
+                          and os.getenv("CUSTOMER_REVIEW_RUNNER") == "langgraph" else "custom")
+                checkpoint["runner"] = runner
+            graph_options = {}
+            graph_storage = "supabase" if cloud_enabled() else "local"
+            if runner == "langgraph":
+                from backend.verification.langgraph_review import local_checkpoint, run_review
+                saved_storage = checkpoint.setdefault("runner_storage", graph_storage if "parsed" not in checkpoint else "local")
+                if saved_storage != graph_storage:
+                    raise ValueError("Resume this LangGraph review in its original storage environment.")
+                if graph_storage == "supabase":
+                    from backend.storage.cloud_graph import open_checkpoint, thread_id
+                else:
+                    graph_path = file_path(access.workspace, "review_checkpoints", uid(job_id) + ".sqlite")
             for doc_id, sha in payload["versions"].items():
                 with db() as c:
                     source = document(c, access, doc_id, ready=True)
@@ -154,13 +174,26 @@ def run(job_id, token):
                 if prior and (prior["atom"] != len(results) or prior["versions"] != payload["versions"]):
                     raise ValueError("Source version changed or subclaim checkpoint does not match.")
                 reporter.footnote_state = prior.get("state")
-                previous_calls = prior.get("calls", [])
+                previous_calls = prior.get("calls", checkpoint.get("langgraph_calls", []))
+                graph_thread = None
+                if runner == "langgraph":
+                    atom = len(results)
+                    if graph_storage == "supabase":
+                        graph_thread = thread_id(access.workspace, job_id, atom)
+                        open_saver = partial(open_checkpoint, access, job_id, token, atom)
+                    else:
+                        open_saver = partial(local_checkpoint, graph_path)
+                    graph_options["hybrid_runner"] = partial(run_review, open_saver=open_saver,
+                                                             thread_id=graph_thread or str(atom))
                 with capture_calls() as (calls, start):
-                    result = _verify_one(pc, payload["documents"], reporter, prepared=checkpoint.get("prepared_evidence"))
+                    result = _verify_one(pc, payload["documents"], reporter,
+                                         prepared=checkpoint.get("prepared_evidence"), **graph_options)
                     request_calls = list(calls[start:])
                     result["model_calls"] = previous_calls + [model_call_summary(x) for x in calls[start:]]
                 result["processing_time_seconds"] = time.perf_counter()-started
                 if result.get("status") == "error":
+                    if runner == "langgraph":
+                        checkpoint["langgraph_calls"] = result["model_calls"]
                     if "footnote" in checkpoint:
                         checkpoint["footnote"]["calls"] = result["model_calls"]
                     event("customer_job_paused", level="warning", status="paused",
@@ -173,18 +206,21 @@ def run(job_id, token):
                     return
                 results.append(result)
                 checkpoint.pop("footnote", None)
-                save(stage=f"Checked {len(results)} of {len(checkpoint['parsed'])} claims", result={"results": results})
+                checkpoint.pop("langgraph_calls", None)
+                save(stage=f"Checked {len(results)} of {len(checkpoint['parsed'])} claims",
+                     result={"results": results},
+                     graph_thread=graph_thread if result.get("runner") == "langgraph" else None)
             save("complete", "Review ready", {"results": results, "models": config, "code_version": version,
                                                "source_versions": payload["versions"], "parsing_calls": checkpoint.get("parsing_calls", []),
                                                "cost": None, "cost_note": "Provider cost is not available; do not infer a zero cost."})
         elif row["kind"] == "delete":
-            from services.documents import delete_document
+            from backend.services.documents import delete_document
             doc_id = payload["document_id"]
             with db() as c:
                 document(c, access, doc_id)
             delete_document(doc_id)
             if cloud_enabled():
-                from pilot.cloud_files import delete_document as delete_private_document
+                from backend.storage.cloud_files import delete_document as delete_private_document
                 delete_private_document(access,doc_id)
             cache = file_path(access.workspace, "data/model_cache", uid(doc_id))
             if cache.exists():
@@ -210,7 +246,7 @@ def run(job_id, token):
             request_calls = [exc.metadata]
         if cloud_enabled() and row["kind"] == "process":
             try:
-                from pilot.cloud_files import publish
+                from backend.storage.cloud_files import publish
                 publish(access,payload["document_id"],job_id,token)
             except Exception:
                 event("customer_cloud_checkpoint_unavailable",level="warning",status="paused")
@@ -225,7 +261,7 @@ def run(job_id, token):
     finally:
         if cloud_enabled() and row["kind"] in {"process","verify"}:
             try:
-                from pilot.cloud_files import publish_query_cache
+                from backend.storage.cloud_files import publish_query_cache
                 publish_query_cache(access)
             except Exception:
                 event("customer_query_cache_not_saved",level="warning",status="error")

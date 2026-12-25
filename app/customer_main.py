@@ -9,10 +9,10 @@ PROJECT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(PROJECT / "app"))
 load_dotenv(PROJECT / ".env", override=False)
 st.set_page_config(page_title="Financial claim review", page_icon=":material/fact_check:", layout="wide")
-from pilot.store import initialize
-from pilot.auth import require_access
-from pilot.ui import run, connection_panel
-from pilot.responsive import apply_layout
+from backend.storage.store import initialize
+from frontend.customer.auth import require_access
+from frontend.customer.ui import run, connection_panel
+from frontend.customer.responsive import apply_layout
 
 
 def customer_page():

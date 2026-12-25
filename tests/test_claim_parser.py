@@ -36,11 +36,11 @@ class ClaimParserTests(unittest.TestCase):
     def setUp(self):
         self.stack = ExitStack()
         self.addCleanup(self.stack.close)
-        self.gateway = types.ModuleType("services.model_gateway")
+        self.gateway = types.ModuleType("backend.services.model_gateway")
         self.gateway.model_name = lambda: "fixture-model"
         self.gateway.capture_calls = capture_calls
         self.gateway.structured = MagicMock(side_effect=AssertionError("Unexpected provider call"))
-        modules = {"services.model_gateway": self.gateway}
+        modules = {"backend.services.model_gateway": self.gateway}
         # The operator/container run uses real Pydantic. Local Blender Python
         # lacks its native module; response shape is the only stubbed boundary.
         try:
@@ -53,8 +53,8 @@ class ClaimParserTests(unittest.TestCase):
             pydantic.Field = lambda **kwargs: None
             modules["pydantic"] = pydantic
         self.stack.enter_context(patch.dict(sys.modules, modules))
-        self.parser = load_module(self.stack, "_claim_parser_regressions", APP / "verification/claim_parser.py")
-        self.numeric = load_module(self.stack, "_claim_numeric_regressions", APP / "verification/grounded_numeric.py")
+        self.parser = load_module(self.stack, "_claim_parser_regressions", APP / "backend/verification/claim_parser.py")
+        self.numeric = load_module(self.stack, "_claim_numeric_regressions", APP / "backend/verification/grounded_numeric.py")
 
     def atom(self, text=A, **updates):
         data = dict(claim_text=text, company="Apple", subject="total deferred revenue", metric="total deferred revenue",

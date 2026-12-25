@@ -3,7 +3,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import MagicMock
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'app'))
-from ui.claim_interpretation import interpretation_lines, render_claim_interpretation
+from frontend.shared.claim_interpretation import interpretation_lines, render_claim_interpretation
 
 
 class InterpretationTests(unittest.TestCase):

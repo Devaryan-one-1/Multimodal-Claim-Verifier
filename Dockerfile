@@ -1,5 +1,5 @@
 # syntax=docker/dockerfile:1
-FROM python:3.12-slim-trixie AS runtime
+FROM python:3.12-slim-trixie AS os-base
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 \
     HF_HOME=/opt/verifier-models HF_HUB_OFFLINE=1 HF_HUB_DISABLE_TELEMETRY=1 \
     TOKENIZERS_PARALLELISM=false ANONYMIZED_TELEMETRY=false \
@@ -12,22 +12,49 @@ RUN apt-get update \
     && rm -rf /var/lib/apt/lists/* \
     && groupadd --gid 10001 verifier \
     && useradd --uid 10001 --gid 10001 --create-home verifier
+
+# Rebuild Debian's installed OpenSSL binaries with the upstream 3.5 fixes.
+# The compiler, source archives and build dependencies stay in the builder.
+FROM os-base AS openssl-builder
+ADD --checksum=sha256:2e24213ed33ee71044e15a5639c0a97cfbccf72514b26e6f7a707aa69af84bea https://github.com/openssl/openssl/commit/f3acb0a3328046741479482c51cec815839e1b05.diff /patches/CVE-2026-124709.diff
+ADD --checksum=sha256:74b089fc3cb3e4bd169e87bc61bbed57a1d2524edcfc5b9fc1c5870b933f60d0 https://github.com/openssl/openssl/commit/734c6cd7444bdbf589bfec917e47598c1b21ddd3.diff /patches/CVE-2026-107494.diff
+COPY deploy/build-openssl.sh /usr/local/src/build-openssl.sh
+RUN sh /usr/local/src/build-openssl.sh
+
+FROM os-base AS sqlite-builder
+COPY deploy/sqlite-backports/ /patches/
+COPY deploy/build-sqlite.sh /usr/local/src/build-sqlite.sh
+RUN sh /usr/local/src/build-sqlite.sh
+
+FROM os-base AS runtime
+# CVE-2025-69720 affects the infocmp utility. Keep the terminfo database and libraries.
+RUN printf '%s\n' 'path-exclude=/usr/bin/infocmp' > /etc/dpkg/dpkg.cfg.d/verifier-ncurses \
+    && rm -f /usr/bin/infocmp
+RUN --mount=type=bind,from=sqlite-builder,source=/out,target=/run/sqlite-build \
+    dpkg -i /run/sqlite-build/libsqlite3-0_*.deb \
+    && install -D -m 0644 /run/sqlite-build/library.sha256 /usr/share/doc/libsqlite3-0/verifier-library.sha256 \
+    && sha256sum -c /usr/share/doc/libsqlite3-0/verifier-library.sha256 \
+    && apt-get check
 COPY requirements-production.txt /app/requirements-production.txt
 RUN python -m pip install --no-cache-dir --upgrade pip==26.3 \
     && python -m pip install --no-cache-dir --index-url https://download.pytorch.org/whl/cpu torch==2.14.0 \
     && python -m pip install --no-cache-dir -r requirements-production.txt \
     && python -m pip check
-COPY app/pilot/ /app/app/pilot/
 COPY app/customer_main.py app/pilot_worker.py app/pilot_task.py app/pilot_admin.py /app/app/
-COPY app/extraction/ /app/app/extraction/
-COPY app/agents/table.py app/agents/chart.py app/agents/text.py /app/app/agents/
-COPY app/pipelines/ /app/app/pipelines/
-COPY app/retrieval/ /app/app/retrieval/
-COPY app/verification/ /app/app/verification/
-COPY app/reasoning/ /app/app/reasoning/
-COPY app/services/ /app/app/services/
-COPY app/ui/calculation.py /app/app/ui/calculation.py
-COPY app/ui/claim_interpretation.py /app/app/ui/claim_interpretation.py
+COPY app/backend/accounts/ /app/app/backend/accounts/
+COPY app/backend/documents/ /app/app/backend/documents/
+COPY app/backend/jobs/ /app/app/backend/jobs/
+COPY app/backend/pipelines/ /app/app/backend/pipelines/
+COPY app/backend/reasoning/ /app/app/backend/reasoning/
+COPY app/backend/retrieval/ /app/app/backend/retrieval/
+COPY app/backend/reviews/ /app/app/backend/reviews/
+COPY app/backend/services/ /app/app/backend/services/
+COPY app/backend/storage/ /app/app/backend/storage/
+COPY app/backend/verification/ /app/app/backend/verification/
+COPY app/frontend/customer/ /app/app/frontend/customer/
+COPY app/backend/evaluation/benchmark.py /app/app/backend/evaluation/benchmark.py
+COPY app/frontend/shared/calculation.py /app/app/frontend/shared/calculation.py
+COPY app/frontend/shared/claim_interpretation.py /app/app/frontend/shared/claim_interpretation.py
 COPY scripts/ /app/scripts/
 COPY deploy/*.py /app/deploy/
 RUN python -c "import streamlit, supabase, pymupdf, pdfplumber, torch, httpx, jsonschema; print('Dependency imports OK')" \
@@ -63,6 +90,15 @@ ENV CUSTOMER_STORAGE=supabase BETA_PRODUCTION=1 CUSTOMER_MAX_UPLOAD_MB=4 \
     CUSTOMER_CACHE_ROOT=/tmp/claim-verifier-cache \
     CLAIM_VERIFIER_LOG_DIR=/tmp/claim-verifier-logs PORT=8501
 USER root
+RUN --mount=type=bind,from=openssl-builder,source=/out,target=/run/openssl-packages \
+    set -eu; set -- /run/openssl-packages/*.deb; \
+    if [ -f "$1" ]; then dpkg -i "$@"; fi; \
+    apt-get purge -y mount; \
+    printf '%s\n' 'path-exclude=/usr/bin/nsenter' > /etc/dpkg/dpkg.cfg.d/verifier-runtime; \
+    rm -f /usr/bin/nsenter; \
+    for tool in mount umount nsenter; do if command -v "$tool"; then exit 1; fi; done; \
+    apt-get check; \
+    python -c "import ssl; assert ssl.create_default_context().cert_store_stats()['x509_ca'] > 0; print(ssl.OPENSSL_VERSION)"
 RUN python -c "from importlib.util import find_spec; from importlib.metadata import packages_distributions; assert find_spec('chromadb') is None; assert 'chromadb' not in packages_distributions(); print('Cloud release contains no Chroma')" \
     && touch /app/deploy/cloud-only \
     && python -m pip uninstall --yes pip \

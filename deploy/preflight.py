@@ -11,6 +11,8 @@ import sqlite3
 import tempfile
 from urllib.parse import urlparse
 
+from app.backend.jobs.job_timing import job_timeout_seconds
+
 
 CLOUD_ONLY_MARKER = Path(__file__).with_name("cloud-only")
 
@@ -43,7 +45,7 @@ def configuration_errors(env, *, cloud_only=False):
     if env.get("BETA_PRODUCTION", "0") == "1" and (site.scheme != "https" or local):
         errors.append("Production requires the actual public HTTPS Site URL.")
     if env.get("BETA_PRODUCTION", "0") == "1":
-        from app.pilot.beta_information import feedback_target
+        from app.frontend.customer.beta_information import feedback_target
         if not feedback_target(env):
             errors.append("Set BETA_FEEDBACK_URL to a public HTTPS support link or BETA_SUPPORT_EMAIL to your support email.")
     try:
@@ -61,12 +63,16 @@ def configuration_errors(env, *, cloud_only=False):
     for name, default in {"CUSTOMER_MAX_UPLOAD_MB": "10", "CUSTOMER_MAX_PAGES": "500",
                           "CUSTOMER_MAX_DOCUMENTS": "30", "CUSTOMER_JOBS_PER_DAY": "100",
                           "CUSTOMER_MAX_PAGE_PIXELS": "25000000", "CUSTOMER_MAX_RENDER_DIMENSION": "10000",
-                          "CUSTOMER_JOB_TIMEOUT_SECONDS": "1800", "GEMINI_EMBEDDING_DIMENSIONS": "768"}.items():
+                          "GEMINI_EMBEDDING_DIMENSIONS": "768"}.items():
         try:
             if int(env.get(name, default)) <= 0:
                 raise ValueError()
         except ValueError:
             errors.append(name+" must be a positive integer.")
+    try:
+        job_timeout_seconds(env)
+    except ValueError as exc:
+        errors.append(str(exc))
     return errors
 
 
@@ -79,8 +85,8 @@ def check(env=None):
         try:
             import sys
             sys.path.insert(0, str(Path(__file__).resolve().parents[1]/"app"))
-            from pilot.cloud_db import initialize, db
-            from pilot.cloud_files import storage
+            from backend.storage.cloud_db import initialize, db
+            from backend.storage.cloud_files import storage
             from cryptography.fernet import Fernet
             cipher = Fernet(env["CUSTOMER_KEY_ENCRYPTION_KEY"].encode())
             initialize()

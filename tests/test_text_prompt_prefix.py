@@ -10,8 +10,8 @@ import pymupdf
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "app"))
-from agents import text
-from verification.grounded_numeric import Operand, Selection
+from backend.verification.agents import text
+from backend.verification.grounded_numeric import Operand, Selection
 
 
 class TextPromptPrefixTests(unittest.TestCase):

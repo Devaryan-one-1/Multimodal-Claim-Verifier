@@ -7,7 +7,7 @@ from unittest.mock import MagicMock
 from test_claim_pipeline import fixture, active_pipeline
 from test_claim_parser import ClaimParserTests
 from test_source_selection import SourceSelectionTests
-from verification.evidence_context import enrich_candidate
+from backend.verification.evidence_context import enrich_candidate
 
 
 class NaturalClaimTests(unittest.TestCase):

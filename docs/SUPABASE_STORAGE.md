@@ -112,7 +112,7 @@ git rm -r --cached --ignore-unmatch -- ':(glob)**/__pycache__/**' ':(glob)**/*.p
 After reviewing the changes, these paths include the implementation without runtime data/secrets:
 
 ```powershell
-git add -- .gitignore .dockerignore .vercelignore requirements-production.txt app/pilot/cloud_db.py app/pilot/cloud_files.py app/pilot/store.py app/pilot_worker.py app/pilot_task.py app/retrieval/embeddings.py app/retrieval/cloud_vectors.py app/services/failure_details.py scripts/backup_restore.py scripts/migrate_supabase.py scripts/test_supabase_storage.py supabase/storage_schema.sql config_examples/supabase_storage.env.example deploy/env.example deploy/preflight.py deploy/healthcheck.py deploy/entrypoint.py deploy/container_smoke.py deploy/test-docker.ps1 deploy/vercel.example.json tests/test_supabase_storage.py docs/SUPABASE_STORAGE.md docs/BETA_TODO.md docs/CUSTOMER_SETUP.md docs/DEPLOY_BETA.md
+git add -- .gitignore .dockerignore .vercelignore requirements-production.txt app/backend/storage/cloud_db.py app/backend/storage/cloud_files.py app/backend/storage/store.py app/pilot_worker.py app/pilot_task.py app/backend/retrieval/embeddings.py app/backend/retrieval/cloud_vectors.py app/backend/services/failure_details.py scripts/backup_restore.py scripts/migrate_supabase.py scripts/test_supabase_storage.py supabase/storage_schema.sql config_examples/supabase_storage.env.example deploy/env.example deploy/preflight.py deploy/healthcheck.py deploy/entrypoint.py deploy/container_smoke.py deploy/test-docker.ps1 deploy/vercel.example.json tests/test_supabase_storage.py docs/SUPABASE_STORAGE.md docs/BETA_TODO.md docs/CUSTOMER_SETUP.md docs/DEPLOY_BETA.md
 git diff --cached --stat
 git commit -m "Add optional Supabase customer storage and migration"
 ```

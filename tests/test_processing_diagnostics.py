@@ -15,8 +15,9 @@ import test_customer_connections as connections_fixture
 import test_customer_worker as worker_fixture
 import test_customer_ui_refinements as ui_fixture
 import test_visual_extraction as visual_fixture
-from services.failure_details import describe_failure
-from pilot import store, model_connections as connections
+from backend.services.failure_details import describe_failure
+from backend.storage import store
+from backend.accounts import model_connections as connections
 
 
 class FailureClassificationTests(unittest.TestCase):
@@ -156,9 +157,9 @@ class SavedBudgetTests(unittest.TestCase):
 class ProcessingFailurePersistenceTests(unittest.TestCase):
     def setUp(self):
         worker_fixture.CustomerWorkerTests.setUp(self)
-        self.pipeline = types.ModuleType("pipelines.document_pipeline")
+        self.pipeline = types.ModuleType("backend.pipelines.document_pipeline")
         self.pipeline.process_document = MagicMock()
-        self.stack.enter_context(patch.dict(sys.modules, {"pipelines.document_pipeline": self.pipeline}))
+        self.stack.enter_context(patch.dict(sys.modules, {"backend.pipelines.document_pipeline": self.pipeline}))
         self.stack.enter_context(patch.object(self.task, "check_pdf"))
         with store.db() as c:
             c.execute("UPDATE jobs SET kind='process',payload=? WHERE id=?", (json.dumps({"document_id": self.doc, "options": {}}), self.job))

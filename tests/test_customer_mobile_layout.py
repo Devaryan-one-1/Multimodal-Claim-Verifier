@@ -8,7 +8,8 @@ import test_customer_beta as beta_fixtures
 import test_customer_ui_refinements as ui_fixtures
 import test_customer_account_security as security_fixtures
 from test_customer_beta import APP, StopPage, RerunPage, load_module
-from pilot import private_media, store
+from frontend.customer import private_media
+from backend.storage import store
 
 
 class CustomerSettingsTests(unittest.TestCase):
@@ -82,7 +83,7 @@ class CustomerNavigationTests(unittest.TestCase):
         self.metadata.assert_not_called()
 
     def test_navigation_keeps_existing_workspace_widget_key(self):
-        responsive = load_module(self.stack, "_responsive_mobile", APP / "pilot/responsive.py")
+        responsive = load_module(self.stack, "_responsive_mobile", APP / "frontend/customer/responsive.py")
         self.st.radios["Navigation"] = "History"
         self.st.session_state["draft_customer_claim"] = "Keep this draft"
         self.assertEqual(responsive.navigation("customer_a_"), "History")

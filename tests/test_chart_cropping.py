@@ -16,7 +16,7 @@ sys.path.insert(0, str(PROJECT / "app"))
 # Legacy extraction imports load .env. Keep that import's settings isolated so
 # collecting this test cannot switch other fixture tests to the operator's DB.
 with patch.dict(os.environ, {"CUSTOMER_STORAGE": "local"}):
-    from extraction import chart_detector as detector
+    from backend.documents.extraction import chart_detector as detector
 
 
 class ChartCroppingTests(unittest.TestCase):

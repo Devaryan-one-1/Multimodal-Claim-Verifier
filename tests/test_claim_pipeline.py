@@ -13,11 +13,11 @@ from unittest.mock import patch
 import test_claim_parser as parser_fixture
 import test_source_selection as source_fixture
 import test_processing_diagnostics as diagnostics_fixture
-from services.failure_details import describe_failure
-from services.verification_errors import VerificationFailure
-from services.verification_status import execution_failed
-from pilot.benchmark import score
-from verification.evidence_context import enrich_candidate
+from backend.services.failure_details import describe_failure
+from backend.services.verification_errors import VerificationFailure
+from backend.services.verification_status import execution_failed
+from backend.evaluation.benchmark import score
+from backend.verification.evidence_context import enrich_candidate
 
 PROJECT=Path(__file__).resolve().parents[1]
 DATES="September 27, 2025 and June 27, 2026"
@@ -37,7 +37,7 @@ def fixture(kind):
 
 def active_pipeline(pc,calculate,*,fail_stage=None,source_evidence=None,retrieval_calls=None):
     """Run the actual pipeline function, replacing only storage/search boundaries."""
-    tree=ast.parse((PROJECT/'app/pipelines/verification_pipeline.py').read_text(encoding='utf-8-sig'))
+    tree=ast.parse((PROJECT/'app/backend/verification/pipeline.py').read_text(encoding='utf-8-sig'))
     nodes = [node for node in tree.body if isinstance(node, ast.FunctionDef)
              and node.name in {"_verify_one", "_initial_verification_result"}]
     @contextmanager
@@ -58,7 +58,7 @@ def active_pipeline(pc,calculate,*,fail_stage=None,source_evidence=None,retrieva
             [{'id':'source','type':'text','page':9,'content':'Fixture'}]}),
         'verify_numeric':calculate,'fuse_evidence':lambda *a,**k:boundary('evidence_fusion',{'requires_unknown':False}),
         'quota_pause':lambda *a:None}
-    exec(compile(ast.fix_missing_locations(ast.Module(body=nodes,type_ignores=[])),str(PROJECT/'app/pipelines/verification_pipeline.py'),'exec'),namespace)
+    exec(compile(ast.fix_missing_locations(ast.Module(body=nodes,type_ignores=[])),str(PROJECT/'app/backend/verification/pipeline.py'),'exec'),namespace)
     return namespace['_verify_one'](pc,['fixture-document'])
 
 

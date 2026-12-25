@@ -9,7 +9,7 @@ import unittest
 from unittest.mock import MagicMock, patch
 
 import test_visual_extraction as fixtures
-from services.verification_errors import VerificationFailure
+from backend.services.verification_errors import VerificationFailure
 
 
 class VisualPipelineTests(unittest.TestCase):
@@ -31,16 +31,16 @@ class VisualPipelineTests(unittest.TestCase):
         pymupdf.open = MagicMock(return_value=pdf)
         pil = types.ModuleType("PIL")
         pil.Image = MagicMock()
-        observe = types.ModuleType("services.observability")
+        observe = types.ModuleType("backend.services.observability")
         observe.event = MagicMock()
         observe.operation = lambda *a, **kw: lambda fn: fn
-        parser = types.ModuleType("extraction.pdf_parser")
+        parser = types.ModuleType("backend.documents.extraction.pdf_parser")
         parser.parsepdf = MagicMock(return_value={"pages": [{"page_number": 1, "text": "Source text. "*30}],
                                                    "page_count": 1, "metadata": {}})
-        layout = types.ModuleType("extraction.layout_analyzer")
+        layout = types.ModuleType("backend.documents.extraction.layout_analyzer")
         layout.analyze_layout = MagicMock(return_value={"pages": [{"page_number": 1, "regions": []}]})
         self.layout = layout
-        embeddings = types.ModuleType("retrieval.embeddings")
+        embeddings = types.ModuleType("backend.retrieval.embeddings")
         embeddings.COLLECTION_NAME = "fixture-001-768"
         def embed(doc, **kw):
             folder = Path("data/processed")/doc
@@ -48,15 +48,15 @@ class VisualPipelineTests(unittest.TestCase):
             return len(json.loads((folder/"chunks.json").read_text())["chunks"])
         embeddings.embed_document = MagicMock(side_effect=embed)
         self.embeddings = embeddings
-        modules = {"pymupdf": pymupdf, "PIL": pil, "services.observability": observe,
-                   "extraction.pdf_parser": parser, "extraction.layout_analyzer": layout,
-                   "extraction.visual_tables": visual, "retrieval.embeddings": embeddings}
+        modules = {"pymupdf": pymupdf, "PIL": pil, "backend.services.observability": observe,
+                   "backend.documents.extraction.pdf_parser": parser, "backend.documents.extraction.layout_analyzer": layout,
+                   "backend.documents.extraction.visual_tables": visual, "backend.retrieval.embeddings": embeddings}
         self.stack.enter_context(patch.dict(fixtures.sys.modules, modules))
-        guards = fixtures.financial.load_module(self.stack, "services.document_guards", fixtures.APP/"services/document_guards.py")
+        guards = fixtures.financial.load_module(self.stack, "backend.services.document_guards", fixtures.APP/"backend/services/document_guards.py")
         guards.validate_pdf = MagicMock()
-        fixtures.financial.load_module(self.stack, "extraction.build_evidence", fixtures.APP/"extraction/build_evidence.py")
-        fixtures.financial.load_module(self.stack, "extraction.chunker", fixtures.APP/"extraction/chunker.py")
-        self.pipeline = fixtures.financial.load_module(self.stack, "_visual_pipeline_tests", fixtures.APP/"pipelines/document_pipeline.py")
+        fixtures.financial.load_module(self.stack, "backend.documents.extraction.build_evidence", fixtures.APP/"backend/documents/extraction/build_evidence.py")
+        fixtures.financial.load_module(self.stack, "backend.documents.extraction.chunker", fixtures.APP/"backend/documents/extraction/chunker.py")
+        self.pipeline = fixtures.financial.load_module(self.stack, "_visual_pipeline_tests", fixtures.APP/"backend/pipelines/document_pipeline.py")
 
     def run_document(self, **options):
         return self.pipeline.process_document(b"fixture-source", "selected.pdf", "selected", enable_ocr=False, **options)
@@ -65,13 +65,13 @@ class VisualPipelineTests(unittest.TestCase):
         self.layout.analyze_layout.return_value["pages"][0]["regions"] = [{"type": "figure", "bbox": [1, 1, 500, 500]}]
         chart = {"chart_id": "graph-1", "evidence": {"id": "graph-source", "document_id": "selected", "page": 1,
                                                         "type": "chart", "content": "Revenue chart", "bbox": [1, 1, 500, 500]}}
-        detector = types.ModuleType("extraction.chart_detector")
+        detector = types.ModuleType("backend.documents.extraction.chart_detector")
         detector.detect_charts = MagicMock(return_value={"charts": [chart], "results": [{"success": True}]})
-        analysis = types.ModuleType("reasoning.vision_client")
+        analysis = types.ModuleType("backend.reasoning.vision_client")
         analysis.analyze_charts = MagicMock(return_value={"results": [{"chart_id": "graph-1", "success": success,
             "facts": facts or [], "analysis": {"title": "Revenue", "display_unit": "$ millions",
                                                "x_axis": {"label": "Year"}}}]})
-        self.stack.enter_context(patch.dict(fixtures.sys.modules, {"extraction.chart_detector": detector, "reasoning.vision_client": analysis}))
+        self.stack.enter_context(patch.dict(fixtures.sys.modules, {"backend.documents.extraction.chart_detector": detector, "backend.reasoning.vision_client": analysis}))
         return detector, analysis
 
     def test_new_upload_uses_vision_tables_and_indexes_complete_source_records(self):
@@ -102,6 +102,18 @@ class VisualPipelineTests(unittest.TestCase):
         (other/"index.json").write_bytes(marker)
         self.run_document(refresh_visuals=True)
         self.assertEqual((other/"index.json").read_bytes(), marker)
+
+    def test_explicit_refresh_bypasses_table_and_chart_caches(self):
+        detector, analysis = self.graph()
+        self.run_document()
+        self.assertFalse(detector.detect_charts.call_args.kwargs["overwrite"])
+        self.assertFalse(analysis.analyze_charts.call_args.kwargs["overwrite"])
+
+        self.run_document(refresh_visuals=True)
+
+        self.assertTrue(self.visual.extract_visual_tables.call_args.kwargs["force"])
+        self.assertTrue(detector.detect_charts.call_args.kwargs["overwrite"])
+        self.assertTrue(analysis.analyze_charts.call_args.kwargs["overwrite"])
 
     def test_table_provider_failure_marks_processing_error_and_never_indexes(self):
         self.visual.extract_visual_tables.side_effect = VerificationFailure("Provider quota", stage="vision")

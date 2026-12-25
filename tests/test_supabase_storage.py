@@ -19,8 +19,8 @@ from unittest.mock import MagicMock, patch
 PROJECT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(PROJECT/"app"))
 sys.path.insert(0,str(PROJECT))
-from pilot import store, cloud_db, cloud_files
-from retrieval.cloud_vectors import Collection, vector_literal
+from backend.storage import store, cloud_db, cloud_files
+from backend.retrieval.cloud_vectors import Collection, vector_literal
 from scripts import migrate_supabase as migration
 from scripts import test_supabase_storage as smoke_cli
 from scripts import beta_status
@@ -150,7 +150,7 @@ class DatabaseAdapterTests(unittest.TestCase):
             self.assertNotIn("Authorization",headers)
 
     def test_cloud_failure_is_operational_and_provider_body_is_not_displayed(self):
-        from services.failure_details import describe_failure
+        from backend.services.failure_details import describe_failure
         details=describe_failure(cloud_db.CloudStorageError("PRIVATE_DATABASE_BODY"),calls=[{"status":"error","http_status":429}])
         self.assertEqual(details["code"],"cloud_storage")
         self.assertNotIn("PRIVATE",json.dumps(details))
@@ -753,7 +753,7 @@ CREATE TABLE vectors(workspace text,collection text,id text,document_id text,emb
 
     def test_cloud_upload_survives_loss_of_all_local_cache_files(self):
         fake=types.ModuleType("pymupdf"); fake.open=MagicMock()
-        from pilot import model_connections
+        from backend.accounts import model_connections
         with patch.dict(sys.modules,{"pymupdf":fake}),patch.object(store,"check_pages"),patch.object(model_connections,"snapshot",return_value={"connection_version":"fixture","models":{}}):
             doc=store.upload(self.a,"new.pdf",b"different-pdf",{})
         self.assertEqual(store.document_bytes(self.a,doc),b"different-pdf")
@@ -901,7 +901,7 @@ CREATE TABLE vectors(workspace text,collection text,id text,document_id text,emb
 
     def test_migration_preserves_encrypted_connections_without_provider_validation(self):
         self.migration_fixture(); encrypted=self.encrypted_source_connection()
-        from pilot import model_connections
+        from backend.accounts import model_connections
         with patch.object(model_connections,"validate",side_effect=AssertionError("No provider calls")):
             migration.migrate(self.temp,services_stopped=True)
         with self.db() as c: row=c.execute("SELECT * FROM model_connections WHERE principal='alice'").fetchone()

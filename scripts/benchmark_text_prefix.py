@@ -20,8 +20,8 @@ import pymupdf
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "app"))
-from agents import text
-from services import model_gateway as gateway
+from backend.verification.agents import text
+from backend.services import model_gateway as gateway
 
 PDF = ROOT / "tests/fixtures/worker_rollout/fern-quay.pdf"
 CLAIMS = ("Fern Quay's Table 4 revenue figure covers only the retail segment.",
@@ -132,9 +132,9 @@ def route_match(old, new):
 def review_worker(scratch, args):
     # Release the index's native file handles before the parent cleans up on Windows.
     with chdir(scratch), patch.dict(os.environ, {"CUSTOMER_STORAGE": "local"}):
-        from pipelines.document_pipeline import process_document
-        from pipelines.verification_pipeline import verify_claims
-        from pilot.model_connections import model_config
+        from backend.pipelines.document_pipeline import process_document
+        from backend.verification.pipeline import verify_claims
+        from backend.accounts.model_connections import model_config
         gateway.configure(model_config(text.TEXT_MODEL, gateway.CHART_EXTRACTION_MODEL))
         doc = uuid4().hex
         with redirect_stdout(sys.stderr):
@@ -166,7 +166,7 @@ def main():
         return 0
 
     from dotenv import load_dotenv
-    from pilot.model_connections import model_config
+    from backend.accounts.model_connections import model_config
     load_dotenv(ROOT / ".env", override=False)
     gateway.configure(model_config(text.TEXT_MODEL, gateway.CHART_EXTRACTION_MODEL))
     if not args.review:

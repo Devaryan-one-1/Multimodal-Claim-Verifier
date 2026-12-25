@@ -61,14 +61,14 @@ def main() -> None:
     load_dotenv(ROOT / ".env")
     import chromadb
     import pymupdf
-    from evaluation.retrieval_evaluation import (
+    from backend.evaluation.retrieval_evaluation import (
         _build_queries,
         _configuration,
         _load_chunk_maps,
         _load_dataset,
         _write_json,
     )
-    from retrieval import embeddings
+    from backend.retrieval import embeddings
 
     folder = ROOT / "data" / "processed" / document_id
     metadata_path = folder / "document.json"

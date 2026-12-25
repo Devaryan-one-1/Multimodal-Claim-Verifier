@@ -7,8 +7,8 @@ import unittest
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "app"))
-from agents import text
-from verification.grounded_numeric import Operand, Selection, verify_numeric
+from backend.verification.agents import text
+from backend.verification.grounded_numeric import Operand, Selection, verify_numeric
 
 
 SENTENCE = "Customer count rose from 80 in 2025 to 120 in 2026."

@@ -120,7 +120,7 @@ def assess(check, tables):
 
 def extract(pdf, pages, folder, fallback, strategy):
     import pdfplumber
-    from extraction.table_extractor import _clean_table, _header_block_above, _parse_periods
+    from backend.documents.extraction.table_extractor import _clean_table, _header_block_above, _parse_periods
     tables, images, detection = [], [], []
     settings = {} if strategy == "lines" else {"vertical_strategy": "text", "horizontal_strategy": "text"}
     with pdfplumber.open(pdf) as document:
@@ -182,7 +182,7 @@ def vision(image, model, cache):
     path = image["path"]
     if path not in cache:
         from pydantic import create_model
-        from services.model_gateway import ModelConfig, configure, structured
+        from backend.services.model_gateway import ModelConfig, configure, structured
         table = create_model("TableRead", title=(str, ...), unit=(str, ...), columns=(list[str], ...), rows=(list[list[str]], ...))
         response = create_model("TablesRead", tables=(list[table], ...))
         configure(ModelConfig(provider="openrouter", text_model=model, vision_model=model, draft_model=model))

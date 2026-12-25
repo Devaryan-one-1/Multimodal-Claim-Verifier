@@ -12,8 +12,9 @@ import unittest
 from unittest.mock import MagicMock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "app"))
-from pilot import store, model_connections as connections
-from pilot.exports import exports
+from backend.storage import store
+from backend.accounts import model_connections as connections
+from backend.reviews.exports import exports
 
 try:
     from cryptography.fernet import Fernet

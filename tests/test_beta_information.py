@@ -14,8 +14,8 @@ from unittest.mock import MagicMock, patch
 PROJECT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(PROJECT))
 sys.path.insert(0, str(PROJECT / "app"))
-from pilot import beta_information
-from pilot.cloud_db import Row
+from frontend.customer import beta_information
+from backend.storage.cloud_db import Row
 from deploy.preflight import configuration_errors
 from scripts import beta_status
 import test_customer_beta as fixtures
@@ -95,6 +95,25 @@ class BetaStatusTests(unittest.TestCase):
         self.assertEqual(report["failed_or_paused_last_24_hours"], 2)
         self.assertEqual(len(report["warnings"]), 4)
 
+    def test_progress_warning_uses_worker_timeout_and_last_update(self):
+        now = 10000
+        c = self.connection()
+        c.execute("INSERT INTO worker_status VALUES(1,9999)")
+        c.execute("INSERT INTO jobs VALUES('running',6000,6000)")
+        warning = "running_job_without_recent_progress"
+        for setting, timeout in ((None, 3600), ("1800", 1800)):
+            with self.subTest(setting=setting), patch.dict(os.environ, {"CUSTOMER_STORAGE": "local"}):
+                if setting is None:
+                    os.environ.pop("CUSTOMER_JOB_TIMEOUT_SECONDS", None)
+                else:
+                    os.environ["CUSTOMER_JOB_TIMEOUT_SECONDS"] = setting
+                c.execute("UPDATE jobs SET created=?,updated=?", (now - timeout + 1, now - 10))
+                self.assertNotIn(warning, beta_status.snapshot(c, now=now)["warnings"])
+                stale_since = now - timeout - 30
+                c.execute("UPDATE jobs SET created=?,updated=?", (stale_since, stale_since))
+                self.assertNotIn(warning, beta_status.snapshot(c, now=now)["warnings"])
+                self.assertIn(warning, beta_status.snapshot(c, now=now + 1)["warnings"])
+
     def test_missing_local_database_is_never_created(self):
         with tempfile.TemporaryDirectory() as temp, patch.dict(os.environ, {"CUSTOMER_STORAGE": "local", "CUSTOMER_DATA_ROOT": temp}):
             with self.assertRaises(sqlite3.OperationalError):
@@ -116,7 +135,7 @@ class BetaStatusTests(unittest.TestCase):
         @contextmanager
         def cloud_db():
             yield c
-        with patch.dict(os.environ, {"CUSTOMER_STORAGE": "supabase"}), patch("pilot.cloud_db.db", cloud_db):
+        with patch.dict(os.environ, {"CUSTOMER_STORAGE": "supabase"}), patch("backend.storage.cloud_db.db", cloud_db):
             with beta_status.connection() as actual:
                 self.assertIs(actual, c)
         c.execute.assert_called_once_with("SET TRANSACTION READ ONLY")

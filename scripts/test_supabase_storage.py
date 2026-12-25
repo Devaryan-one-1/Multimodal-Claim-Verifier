@@ -13,8 +13,8 @@ import uuid
 
 PROJECT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(PROJECT/"app"))
-from pilot import cloud_db, cloud_files, store
-from retrieval.cloud_vectors import Collection
+from backend.storage import cloud_db, cloud_files, store
+from backend.retrieval.cloud_vectors import Collection
 
 
 def check_configuration(report=None):

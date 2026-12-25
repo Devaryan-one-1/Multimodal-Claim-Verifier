@@ -27,7 +27,9 @@ python scripts/beta_status.py
 
 This reads aggregate job state and worker heartbeat only. It does not initialize a database, modify jobs, call models or expose document names, claim text, credentials or customer identities. Local SQLite opens read-only; cloud monitoring uses a read-only Postgres transaction.
 
-Exit 0 means no observed warning. Exit 1 means storage could not be read or an attention condition exists: worker heartbeat absent/15 seconds old, queue wait over five minutes, a running job without progress beyond the configured timeout plus 30 seconds, or failed/paused jobs updated in the last 24 hours. Counts are historical state summaries; a warning does not automatically retry work or assert its cause. Inspect the customer diagnostics and worker logs before acting.
+Exit 0 means no observed warning. Exit 1 means storage could not be read or an attention condition exists. The report checks for a worker heartbeat that is absent or 15 seconds old, queue wait over five minutes, running jobs without recent progress, and failed or paused jobs updated in the last 24 hours. Counts are historical. Inspect the customer diagnostics and worker logs before acting.
+
+Set `CUSTOMER_JOB_TIMEOUT_SECONDS` to the same positive integer on the worker and in the environment running the monitor. Both default to 3,600 seconds. The Compose profile explicitly sets 1,800 seconds. The worker measures elapsed time from the start of the child attempt and pauses expired work for explicit retry with the `worker_timeout` diagnostic. The monitor emits `running_job_without_recent_progress` only when a job is still running and its last saved progress is older than that timeout plus 30 seconds. Recent progress keeps that alert clear while the worker's execution deadline still applies.
 
 Check this report after starting services, after each early beta upload, and periodically while testers are active. Check the host's existing web/worker health status too. Scheduling and delivery of remote alerts depend on the chosen host and are not installed by this change.
 

@@ -46,7 +46,7 @@ class TableColumnTests(unittest.TestCase):
         pdfplumber = types.ModuleType("pdfplumber")
         pdfplumber.open = MagicMock()
         self.stack.enter_context(patch.dict(sys.modules, {"pdfplumber": pdfplumber}))
-        self.tables = load_module(self.stack, "_tables_under_test", APP / "extraction/table_extractor.py")
+        self.tables = load_module(self.stack, "_tables_under_test", APP / "backend/documents/extraction/table_extractor.py")
 
     def test_missing_values_keep_leading_middle_and_trailing_columns(self):
         raw = [["Metric", "2025", "2024", "2023"],
@@ -140,11 +140,11 @@ class NumericalTypeTests(unittest.TestCase):
         pydantic = types.ModuleType("pydantic")
         pydantic.BaseModel = object
         pydantic.Field = lambda **kwargs: None
-        gateway = types.ModuleType("services.model_gateway")
+        gateway = types.ModuleType("backend.services.model_gateway")
         gateway.structured = MagicMock(side_effect=AssertionError("Unexpected model call"))
         gateway.capture_calls = MagicMock(side_effect=AssertionError("Unexpected model call"))
-        self.stack.enter_context(patch.dict(sys.modules, {"pydantic": pydantic, "services.model_gateway": gateway}))
-        self.numeric = load_module(self.stack, "_grounded_numeric_under_test", APP / "verification/grounded_numeric.py")
+        self.stack.enter_context(patch.dict(sys.modules, {"pydantic": pydantic, "backend.services.model_gateway": gateway}))
+        self.numeric = load_module(self.stack, "_grounded_numeric_under_test", APP / "backend/verification/grounded_numeric.py")
 
     def verify(self, literal, values, *, operation="level", claim_unit="unspecified", context=""):
         periods = [2025] if len(values) == 1 else [2024, 2025]
