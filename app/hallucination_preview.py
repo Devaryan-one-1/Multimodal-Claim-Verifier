@@ -5,8 +5,8 @@ load_dotenv()
 import streamlit as st
 st.set_page_config(page_title="Hallucination resistance", layout="wide")
 
-from ui.model_settings import render_model_settings
-from ui.hallucination import render_hallucination_panel
+from frontend.internal.model_settings import render_model_settings
+from frontend.internal.hallucination import render_hallucination_panel
 
 with st.sidebar:
     render_model_settings()

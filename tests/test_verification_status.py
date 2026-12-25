@@ -12,8 +12,8 @@ from unittest.mock import Mock, patch
 APP = Path(__file__).resolve().parents[1] / "app"
 sys.path.insert(0, str(APP))
 
-from pilot.benchmark import score
-from services.verification_status import execution_failed, verification_state
+from backend.evaluation.benchmark import score
+from backend.services.verification_status import execution_failed, verification_state
 
 
 def failed(**updates):
@@ -126,20 +126,20 @@ class VerificationUITests(unittest.TestCase):
         self.addCleanup(self.stack.close)
         self.st = StreamlitDouble()
         self.aggregate = Mock(return_value="UNKNOWN")
-        pipeline = types.ModuleType("pipelines.verification_pipeline")
+        pipeline = types.ModuleType("backend.verification.pipeline")
         pipeline.aggregate_verdict = self.aggregate
-        calculation = types.ModuleType("ui.calculation")
+        calculation = types.ModuleType("frontend.shared.calculation")
         calculation.comparison_summary = Mock(return_value={})
         calculation._format = Mock(return_value="0")
         calculation.render_calculation = Mock()
         self.stack.enter_context(patch.dict(sys.modules, {
             "streamlit": self.st,
-            "pipelines.verification_pipeline": pipeline,
-            "ui.calculation": calculation,
+            "backend.verification.pipeline": pipeline,
+            "frontend.shared.calculation": calculation,
         }))
-        self.stack.enter_context(patch("services.application.aggregate_verdict", self.aggregate))
-        self.claim = self.load_module("_claim_ui_under_test", APP / "ui/claim_input.py")
-        self.dashboard = self.load_module("_dashboard_under_test", APP / "ui/dashboard.py")
+        self.stack.enter_context(patch("backend.services.application.aggregate_verdict", self.aggregate))
+        self.claim = self.load_module("_claim_ui_under_test", APP / "frontend/internal/claim_input.py")
+        self.dashboard = self.load_module("_dashboard_under_test", APP / "frontend/internal/dashboard.py")
 
     def load_module(self, name, path):
         spec = importlib.util.spec_from_file_location(name, path)

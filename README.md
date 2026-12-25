@@ -1,83 +1,118 @@
 # Multimodal Financial Claim Verifier
 
-A Streamlit application for verifying financial assertions against uploaded PDF reports, with source pages, structured tables, chart/OCR evidence and deterministic calculations.
+Verify financial claims against PDF reports and inspect the original evidence behind each verdict. The Streamlit dashboard accepts natural-language claims, checks text, tables, charts, and footnotes, and opens citations at the relevant PDF page. Python calculates reported values, growth, margins, ratios, CAGR, and percentage-point changes from validated source inputs.
 
-## Problem and solution
+## Demo use
 
-Financial reports distribute information across paragraphs, tables, charts and footnotes. Text-only retrieval can lose units, periods, row labels or relevant visual evidence. This application retrieves evidence across those modalities, checks numerical assertions in Python and presents a verdict with auditable citations.
+This is a project demo. Use sample documents only. Please don't upload confidential files or enter personal API keys.
+
+The cloud image scanned on 6 December 2026 was built from commit `a6a2599` and runs Debian 13.8 (Trixie). The Python dependency audit passed. The image assessment left 79 unresolved Debian package findings (43 medium, 33 low, and 3 unknown), with zero high or critical. The production security check remains blocked. [Docker verification and scan reports](https://github.com/Devaryan-one-1/Multimodal-Claim-Verifier/actions/runs/47641868874/artifacts/15985360097)
+
+## Review workflow
+
+1. Upload a PDF. A background worker validates it, extracts evidence, and builds the search index.
+2. Select a ready report and submit a claim. The verifier interprets each assertion and resolves the metric, reporting period, and units before running the evidence checks.
+3. Inspect the verdict and citations. The PDF viewer opens the source page and highlights the cited region when coordinates are available.
+4. Record a reviewer decision, reopen the review from History, or export the results as CSV.
+
+The customer dashboard supports `SUPPORTED`, `CONTRADICTED`, `UNKNOWN`, and `SOURCE_CONFLICT`, including a possible source conflict warning when comparable evidence differs in wording. Provider errors and rate limits pause the job with retry diagnostics. A completed `UNKNOWN` means the available evidence was insufficient for the requested claim.
 
 ## Architecture
 
 ```mermaid
-flowchart TD
-    UI[Streamlit UI] --> S[Application services]
-    S --> DP[Document pipeline]
-    S --> VP[Verification pipeline]
-    S --> EV[Evaluation workflows]
-    DP --> EX[Extraction and OCR]
-    EX --> IX[Evidence and retrieval index]
-    VP --> CP[Claim parsing]
-    CP --> RT[Hybrid retrieval and reranking]
-    IX --> RT
-    RT --> NU[Numeric verification and evidence fusion]
-    NU --> GR[Grounded reasoning when needed]
-    GR --> VD[Verdict with source citations]
+flowchart LR
+    UI["Streamlit customer dashboard"] --> Queue["Workspace-scoped job queue"]
+    Queue --> Worker["Worker supervisor and job subprocess"]
+    Worker --> Ingest["PDF extraction and indexing"]
+    Ingest --> Index["Evidence catalog and search index"]
+    Worker --> Interpret["Claim interpretation"]
+    Interpret --> Review["Custom or LangGraph review runner"]
+    Index --> Review
+    Review --> Checks["Text, table, and chart checks"]
+    Checks --> Verdict["Python calculations, scope checks, and cited verdict"]
+    Verdict --> History["Saved review and History"]
 ```
 
-`app/main.py` starts the UI and logging. `app/ui/` owns Streamlit controls and presentation. `app/services/application.py` provides the dashboard's processing, verification and rendering entry points. Evaluation service modules expose the existing evaluation workflows without duplicating them. `app/pipelines/` coordinates the domain modules under `extraction/`, `retrieval/`, `verification/` and `reasoning/`.
+| Component | Role |
+| --- | --- |
+| [Customer dashboard](app/customer_main.py) | Supabase sign-in, workspace access, document uploads, reviews, and History |
+| [Worker supervisor](app/pilot_worker.py) and [job subprocess](app/pilot_task.py) | Process queued work, record heartbeats, and support explicit retry |
+| [Document pipeline](app/backend/pipelines/document_pipeline.py) | Extract text and layout, process tables and charts, and index evidence |
+| [Verification pipeline](app/backend/verification/pipeline.py) | Interpret claims, retrieve and rerank evidence, and reconcile findings |
+| [Grounded numerical checks](app/backend/verification/grounded_numeric.py) | Validate source addresses, metrics, periods, and units before arithmetic |
+| [LangGraph runner](app/backend/verification/langgraph_review.py) | Coordinate the same evidence checks with durable checkpoints |
+| [Internal evaluation dashboard](app/main.py) | Run research and evaluation workflows in a private environment |
 
-This is an incremental refactor: some UI code still reads local reports and manages session state. Evaluation workflows remain under `app/evaluation/`, and several modules share infrastructure helpers from `services/`. It is not a complete migration to an abstract repository/storage layer.
+The customer service can use **SQLite, local files, and Chroma** for local storage or **Supabase Postgres, pgvector, and private object storage** for cloud storage. Gemini supplies embeddings, with `gemini-embedding-001` and 768 dimensions as the repository defaults. Customers save their own OpenRouter connection in the authenticated app. The worker reads the encrypted connection bound to each request. [Storage configuration](docs/SUPABASE_STORAGE.md) · [Model connection setup](docs/CUSTOMER_BYOK.md)
 
-Important files:
+## Run the customer app locally
 
-- `app/pipelines/verification_pipeline.py`: scopes documents, retrieves evidence, checks calculations, validates citations and produces results.
-- `app/verification/financial_calculations.py`: deterministic growth, absolute change, margins, CAGR and percentage-point calculations.
-- `app/verification/grounded_numeric.py`: resolves source cells, units and periods before arithmetic.
-- `app/ui/evidence.py`: source cards, relevant table rows and links to the original page.
-- `app/services/observability.py`: correlated JSON lifecycle events.
+Run these commands from the repository root in PowerShell. For a new environment, use Python 3.12 to match the release image.
 
-## Local setup
-
-Use your existing virtual environment and dependencies. For a new environment:
-
-```bash
+```powershell
 python -m venv .venv
-# Windows PowerShell:
-.venv\Scripts\Activate.ps1
-pip install -r requirements.txt
-streamlit run app/main.py
+& .\.venv\Scripts\python.exe -m pip install -r requirements-local.txt
 ```
 
-Configure your existing `.env` or Streamlit secrets. Never commit keys. The established setup uses Gemini document/query embeddings and OpenRouter text/vision routing. Set `GOOGLE_API_KEY` (or the supported Gemini key alias), `LLM_PROVIDER=openrouter`, `OPENROUTER_API_KEY`, `OPENROUTER_TEXT_MODEL` and a vision-capable `OPENROUTER_VISION_MODEL` as required by your installed model settings. Model availability and account quotas must be checked with the provider.
+Configure Supabase sign-in and the server settings in your local `.env`. Choose `CUSTOMER_STORAGE=local` for local documents and jobs. The customer dashboard still uses Supabase for authentication. For a Supabase-backed database and storage bucket, install `requirements-production.txt` and follow the cloud storage guide. Keep database credentials, server keys, the Google embedding key, and the encryption master key private. [Sign-in setup](docs/SUPABASE_SETUP.md) · [Supabase storage setup](docs/SUPABASE_STORAGE.md)
 
-The existing index uses `gemini-embedding-001`, 768 dimensions, collection `evidence_v2_4251d7d3a135`. Document and query embeddings must use the same model/dimensions. Changing the reasoning model does not require rebuilding these embeddings. Changing the embedding model does require a compatible new index.
+Start the dashboard:
 
-## Workflow
+```powershell
+& .\.venv\Scripts\python.exe -m streamlit run app/customer_main.py
+```
 
-1. Upload and process a PDF. Validate the PDF, extract text/layout/tables, optionally process OCR/charts, persist evidence and build the retrieval index.
-2. Select a ready document and enter an assertion. Compound claims are checked as individual assertions.
-3. Inspect the verdict, calculation and evidence. View Page displays the original page beside the evidence and highlights a region when usable coordinates exist.
-4. Calculations expand for contradictions and remain collapsed otherwise. Original values are shown when retained, alongside normalized values and currency/unit metadata. Missing calculations retain a reason. Signed differences follow the comparison's claimed-minus-actual convention.
-5. Review evaluation drafts before export; building drafts and approving them are separate actions.
+In a second terminal, start one worker for the same store:
 
-## Worked example — illustrative, not a measured result
+```powershell
+& .\.venv\Scripts\python.exe -B app/pilot_worker.py
+```
 
-Claim: “International revenue grew 40% from 2024 to 2025.”
+Open `http://localhost:8501`. Sign in, grant workspace access if needed, and save an OpenRouter connection before submitting a document or review. The dashboard and worker should use the same storage configuration and model limits. [Workspace and worker setup](docs/CUSTOMER_SETUP.md) · [OpenRouter BYOK](docs/CUSTOMER_BYOK.md)
 
-| Source period | Original value | Normalized USD |
-| --- | ---: | ---: |
-| 2024 | $10B | 10,000,000,000 |
-| 2025 | $11B | 11,000,000,000 |
+### Enable LangGraph
 
-Actual growth = `(11 - 10) / 10 × 100 = 10%`.
+Set `CUSTOMER_REVIEW_RUNNER=langgraph` in the worker environment. The custom runner is the default. New reviews use the selected runner, and resumed jobs keep the runner and storage backend recorded at the start. A completed LangGraph review shows its runner under **Models and request details**.
 
-Claimed minus actual = `40 - 10 = +30 percentage points`.
+- **Local SQLite:** Install `requirements-langgraph.txt` for the SQLite checkpointer.
+- **Supabase Postgres:** Install `requirements-production.txt` and run `deploy/setup_graph_checkpoints.py` against the intended database before starting the worker. The installer creates the private `verifier_graph` schema.
 
-Verdict: **CONTRADICTED**, provided the source establishes the stated segment, periods, units and currency. The real UI cites actual document/evidence IDs and PDF page positions; this synthetic example has no fabricated page citation.
+The graph saves progress by subclaim. If a check fails, retry can reuse completed steps. A completed Supabase subclaim removes its graph checkpoint in the same transaction that saves its result. [LangGraph setup and comparison tests](docs/LANGGRAPH_PROTOTYPE.md)
 
-## Evaluation results
+## Example reviews
 
-The following is a historical completed retrieval baseline from `20261023_110510_e9ec5804(1).json`, before this Day 10 refactor. Claim parsing was enabled. Results are measured, not target values.
+The repository includes four synthetic PDFs with known verdicts and citation targets. [Fixture files and claims](tests/fixtures/worker_rollout/README.md) · [Expected results](tests/fixtures/worker_rollout/cases.jsonl)
+
+| Fixture | Claim about 2026 consolidated revenue | Expected result |
+| --- | --- | --- |
+| Fern Quay | USD 173 million | `UNKNOWN`. Table 4 on page 1 shows the amount. Note 1 on page 2 limits it to the retail segment. |
+| Mill Beck | USD 137 million | `SUPPORTED`. Table 2 and its note on page 1 establish the consolidated scope. |
+| Aster Vale | USD 118 million | `SOURCE_CONFLICT`. Page 1 reports USD 118 million, and the comparable chart on page 2 reports USD 141 million. |
+| Red Tarn | USD 133 million | `CONTRADICTED` with a possible source conflict warning. The page 1 text takes priority at USD 118 million, and the page 2 chart at USD 133 million remains cited. |
+
+## Verification and release status
+
+- **Offline suite:** The 30 November 2026 run recorded 813 passes and five skips. Three skips were live provider tests and two required a disposable PostgreSQL server.
+- **Live Fern Quay:** The local dashboard and Supabase-backed custom runner produced `UNKNOWN` on attempt two with both expected citations. Offline replay produced the same verdict and citations with both runners. Live LangGraph parity was still open at the recorded checkpoint.
+- **Production release:** On hold after the container image scan. The local dashboard and worker startup were verified against Supabase. Hosted review completion and recovery still require acceptance checks. [Docker workflow](docs/GITHUB_DOCKER_CHECKS.md) · [Image findings](docs/DOCKER_VULNERABILITIES.md) · [Vercel deployment](docs/DEPLOY_VERCEL.md)
+
+Run the offline suite from the repository root:
+
+```powershell
+& .\.venv\Scripts\python.exe -m pip install -r requirements-langgraph.txt
+$env:CUSTOMER_STORAGE = 'local'
+$env:PYTHON_DOTENV_DISABLED = '1'
+$env:CHART_AGENT_LIVE = '0'
+$env:TEXT_AGENT_LIVE = '0'
+$env:LANGGRAPH_TEST_POSTGRES_URL = ''
+& .\.venv\Scripts\python.exe -B -m unittest discover -s tests
+```
+
+The LangGraph test dependencies include the SQLite checkpointer. PostgreSQL tests use disposable fixture databases and simulated provider responses. [Test setup](docs/LANGGRAPH_PROTOTYPE.md)
+
+### Historical retrieval baseline
+
+The completed October 2026 retrieval run `20261023_110510_e9ec5804(1).json` used 75 complete claims and 49 subclaims with positive gold evidence. Recall measures the share of gold evidence retrieved. MRR@20 measures the rank of the first correct item within the retrieval window.
 
 | Query level / stage | Recall@5 | Recall@10 | MRR@20 |
 | --- | ---: | ---: | ---: |
@@ -86,54 +121,11 @@ The following is a historical completed retrieval baseline from `20261023_110510
 | Subclaims / initial | 42.86% | 57.14% | 0.3207 |
 | Subclaims / reranked | 51.02% | 61.22% | 0.3493 |
 
-There were 75 eligible complete claims and 49 eligible subclaims. Queries without positive gold evidence (25 complete claims and 11 subclaims) were excluded. Recall measures the proportion of distinct gold evidence items recovered; it is not merely whether one correct item appeared. MRR@20 uses the rank of the first correct evidence item within the retrieval window. Reranking reduced complete-claim performance while improving subclaim performance; it is not uniformly beneficial.
-
-| Additional metric | Status |
-| --- | --- |
-| Final-verdict accuracy and per-class precision/recall/F1 | Pending completed, valid run after verification fixes |
-| Macro F1 across the four verdicts | Pending completed, valid run |
-| Numerical accuracy | Not yet measured with an explicit denominator and tolerance |
-| Text / +tables / +charts / +calculations ablation | Pending complete comparable reports |
-| Hallucination resistance | In progress; requires completed predictions and human grounding review |
-
-An earlier partial verdict run produced only UNKNOWN among completed predictions and suffered service failures. It is a debugging baseline, not valid full-dataset performance. Do not combine it with the completed retrieval baseline as if they described one successful final experiment.
-
-The reviewed main dataset contains 100 claims: 25 per verdict, 50 straightforward and 50 difficult (35 isolated, 15 combined). The separate hallucination set contains 20 reviewed adversarial claims. Review supports UNKNOWN for missing evidence, CONTRADICTED for explicit opposing evidence, and PARTIALLY_SUPPORTED for mixed compound assertions. No automatic blanket UNKNOWN assignment is used as gold.
-
-Record document hashes, dataset version, model configuration, code version and completion/error counts with every experiment. Source/code changes can invalidate prediction-cache fingerprints. Keep historical reports and label reruns clearly. Operational failures and quota pauses are not factual verdicts and must not enter accuracy denominators as successful UNKNOWN predictions. Report completion coverage alongside metrics.
-
-## Error behavior
-
-| Condition | Behavior |
-| --- | --- |
-| Invalid, empty or password-protected PDF | Reject before saving/replacing source bytes |
-| Scanned or weak-text pages | Attempt enabled OCR; record coverage warnings |
-| No native text or no extracted tables | Record warning; allow other usable evidence |
-| Malformed/empty table | Skip the malformed table and warn; retain valid row addresses |
-| No usable evidence or zero chunks | Mark processing failure; do not create an empty ready index |
-| No retrieved evidence | Completed UNKNOWN with a reason; no grounded answer generation |
-| Missing/ambiguous numerical operands | Calculation unavailable with a reason; no invented values |
-| OCR returns an unsuccessful result | Record warning and missing coverage |
-| OCR raises an exception | Stop processing and surface an operational error |
-| Model/retrieval/source-resolution failure | Explicit error status; preserve error stage and quota pause handling |
-
-A successful transport response is not evidence of a correct assertion. Citation existence and verbatim quote validation do not by themselves prove entailment. Human grounding review remains necessary for the hallucination experiment.
-
-## Logging
-
-New JSON events are written to stderr and `data/logs/app-<process-id>.jsonl`. Each process rotates its own log at approximately 5 MB with three backups. Override the directory with `CLAIM_VERIFIER_LOG_DIR`. If the directory is unwritable, logging falls back to stderr with a warning.
-
-Events cover upload acceptance, extraction start, tables/charts found, weak-text/OCR conditions, document readiness, claim receipt, retrieval counts, numerical availability, gateway model calls and final verdict/error. Request IDs correlate nested synchronous workflow events. The dedicated event log records metadata, not raw claims, PDF contents, prompts, credentials or exception text. Existing third-party/provider logs retain their own policies. Logs are local diagnostics, not a durable multi-worker audit database.
+The run excluded 25 complete claims and 11 subclaims without positive gold evidence. It predates the current verifier. Reranking improved subclaim retrieval and reduced complete-claim retrieval on this run. Current end-to-end verdict accuracy, citation accuracy, and numerical accuracy still need a completed evaluation with human grounding review. Report completion coverage alongside accuracy and track operational pauses separately.
 
 ## Limitations
 
-- OCR and chart extraction can be wrong or incomplete; candidate-page scans can miss charts.
-- Unreadable/estimated chart values cannot safely substitute for explicit values.
-- Complex tables, footnotes, fiscal calendars, quarterly versus annual scope and ambiguous currency can prevent verification.
-- Original document precision is preserved only when retained by extraction; normalized floating-point calculations are not arbitrary-precision accounting.
-- A negative or zero growth baseline may require UNKNOWN rather than an undefined percentage.
-- Model confidence is uncalibrated and must not be presented as measured correctness probability.
-- Retrieval can miss relevant evidence. UNKNOWN means insufficient available evidence, not proof that a statement is false or absent from the entire PDF.
-- PDF inputs are supported; other source formats need separate ingestion work.
-- Local filesystem storage and Streamlit hosting need a separate deployment design. This update does not make the app deployable to Vercel as-is.
-- Refactoring has not been runtime-tested in this delivery. Follow the manual checklist on your own machine.
+- OCR and chart extraction can miss or misread labels. Numerical chart verification requires an explicit source value, period, and unit.
+- Footnote ownership, fiscal period boundaries, unclear currencies, and incomplete tables can leave a claim unresolved.
+- Normalized calculations depend on source precision and use floating-point arithmetic. Model confidence is uncalibrated.
+- The hosted rollout still needs two-account access checks and an isolated restore of Postgres records and private PDF objects. [Customer acceptance](docs/CUSTOMER_ACCEPTANCE.md) · [Storage and recovery](docs/SUPABASE_STORAGE.md)

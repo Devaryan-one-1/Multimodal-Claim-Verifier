@@ -13,7 +13,7 @@ from unittest.mock import patch
 
 import test_claim_parser as parser_fixtures
 import test_evidence_interpreter as interpreter_fixtures
-from reasoning.evidence_fusion import fuse_evidence
+from backend.reasoning.evidence_fusion import fuse_evidence
 
 
 DOC = "doc-a"
@@ -51,11 +51,11 @@ class WorkflowComparisonTests(unittest.TestCase):
         self.pipeline["parse_claims"] = self.parser.parser.parse_claims
         self.pipeline["fuse_evidence"] = fuse_evidence
         self.env.document["company_name"] = "Northstar"
-        self.enterContext(patch.object(sys.modules["services.model_gateway"], "CHART_EXTRACTION_MODEL",
+        self.enterContext(patch.object(sys.modules["backend.services.model_gateway"], "CHART_EXTRACTION_MODEL",
                                        "fixture/vision", create=True))
         self.env.numeric.structured.side_effect = self.text_selector
-        self.enterContext(patch("agents.text.structured", side_effect=self.text_selector))
-        self.label_model = self.enterContext(patch("verification.source_conflicts.structured",
+        self.enterContext(patch("backend.verification.agents.text.structured", side_effect=self.text_selector))
+        self.label_model = self.enterContext(patch("backend.verification.source_conflicts.structured",
                                                    side_effect=self.read_labels))
 
     def read_labels(self, schema, prompt, **kwargs):
@@ -199,7 +199,7 @@ class WorkflowComparisonTests(unittest.TestCase):
 
     def test_linked_footnote_restricts_or_confirms_scope(self):
         for note, expected in [("Retail segment only.", "UNKNOWN"), ("Includes all consolidated subsidiaries.", "SUPPORTED")]:
-            with self.subTest(note=note), patch("agents.text.structured", side_effect=self.scope_reply) as model:
+            with self.subTest(note=note), patch("backend.verification.agents.text.structured", side_effect=self.scope_reply) as model:
                 result = self.verify_revenue(self.footnote_case(note))
                 self.assertEqual(result["status"], "complete", result["reason"])
                 self.assertEqual(result["verdict"], expected, result["reason"])
@@ -208,7 +208,7 @@ class WorkflowComparisonTests(unittest.TestCase):
                 model.assert_called_once()
 
     def test_retail_table_yields_to_explicit_consolidated_chart_in_one_round(self):
-        with patch("agents.text.structured", side_effect=self.scope_reply) as model:
+        with patch("backend.verification.agents.text.structured", side_effect=self.scope_reply) as model:
             result = self.verify_revenue(self.footnote_case(alternative=True))
         self.assertEqual(result["verdict"], "CONTRADICTED", result["reason"])
         self.assertEqual(result["comparison"]["actual"], 180_000_000)
@@ -223,7 +223,7 @@ class WorkflowComparisonTests(unittest.TestCase):
             return self.text_selector(schema, prompt, **kwargs)
 
         for label, verdict in [('revenue', 'SOURCE_CONFLICT'), ('total revenue', 'SUPPORTED')]:
-            with self.subTest(label=label), patch('agents.text.structured', side_effect=answer):
+            with self.subTest(label=label), patch('backend.verification.agents.text.structured', side_effect=answer):
                 records = self.footnote_case(alternative=True)
                 prose = source_records(None, None, 150)[0]
                 prose['content'] = f'Consolidated {label} was USD 150 million in 2026.'
@@ -242,7 +242,7 @@ class WorkflowComparisonTests(unittest.TestCase):
         records = self.footnote_case("Includes all consolidated subsidiaries.")
         records[0]["headers"][-1] = "2026[2]"
         records.append(dict(records[1], id="note2", content="Note 2: Retail segment only."))
-        with patch("agents.text.structured", side_effect=self.scope_reply) as model:
+        with patch("backend.verification.agents.text.structured", side_effect=self.scope_reply) as model:
             result = self.verify_revenue(records)
         self.assertEqual(result["verdict"], "UNKNOWN", result["reason"])
         self.assertEqual({c["marker"] for c in result["footnote_checks"]}, {"1", "2"})
@@ -257,7 +257,7 @@ class WorkflowComparisonTests(unittest.TestCase):
         choice = self.env.numeric.Selection(applicable=True, reason="Selected revenue",
                      operands=[self.env.numeric.Operand(name="value", evidence_id=f"{DOC}::table",
                                                         row_index=0, column_index=1)])
-        with patch("agents.table.structured", return_value=choice), patch("agents.text.structured", side_effect=self.scope_reply):
+        with patch("backend.verification.agents.table.structured", return_value=choice), patch("backend.verification.agents.text.structured", side_effect=self.scope_reply):
             result = self.verify_revenue(records)
         self.assertEqual(result["verdict"], "CONTRADICTED", result["reason"])
         self.assertEqual(result["comparison"]["actual"], 180_000_000)
@@ -265,7 +265,7 @@ class WorkflowComparisonTests(unittest.TestCase):
 
     def test_invalid_followup_quote_pauses_and_does_not_publish_a_factual_verdict(self):
         reply = SimpleNamespace(answers=[SimpleNamespace(index=0, scope="matches", quote="Invented scope statement")])
-        with patch("agents.text.structured", return_value=reply):
+        with patch("backend.verification.agents.text.structured", return_value=reply):
             result = self.verify_revenue(self.footnote_case())
         self.assertEqual(result["status"], "error")
         self.assertEqual(result["error_stage"], "footnote_followup")
@@ -275,7 +275,7 @@ class WorkflowComparisonTests(unittest.TestCase):
         second = dict(records[0], id="second", title="Table 3", rows=[["Expense¹", "300"]])
         records[1]["content"] = "Table 2, Note 1: Includes all consolidated subsidiaries."
         records.extend([second, dict(records[1], id="othernote", content="Table 3, Note 1: Retail segment only.")])
-        with patch("agents.text.structured", side_effect=self.scope_reply), patch("agents.table.structured",
+        with patch("backend.verification.agents.text.structured", side_effect=self.scope_reply), patch("backend.verification.agents.table.structured",
                 return_value=self.env.numeric.Selection(applicable=False, reason="No matching metric", operands=[])):
             result = self.verify_revenue(records)
         self.assertEqual(result["verdict"], "SUPPORTED", result["reason"])
@@ -284,7 +284,7 @@ class WorkflowComparisonTests(unittest.TestCase):
     def test_shared_page_with_second_table_cannot_borrow_its_note(self):
         records = self.footnote_case()
         records.append(dict(records[0], id="second", title="Table 3", rows=[["Expense¹", "300"]]))
-        with patch("agents.table.structured",
+        with patch("backend.verification.agents.table.structured",
                 return_value=self.env.numeric.Selection(applicable=False, reason="No matching metric", operands=[])):
             result = self.verify_revenue(records)
         self.assertEqual(result["verdict"], "UNKNOWN", result["reason"])
@@ -299,12 +299,12 @@ class WorkflowComparisonTests(unittest.TestCase):
                 self.footnote_state = json.loads(json.dumps(state))
         reporter = Reporter()
         records = self.footnote_case("Includes all consolidated subsidiaries.", marker="¹ (see Note 1 on page 4)", note_page=4)
-        with patch("agents.text.structured", side_effect=TimeoutError("timeout")):
+        with patch("backend.verification.agents.text.structured", side_effect=TimeoutError("timeout")):
             failed = self.verify_revenue(records, reporter)
         self.assertEqual(failed["error_stage"], "footnote_followup")
         self.assertEqual(reporter.footnote_state["plan"]["status"], "pending")
         self.pipeline["embed_query"].reset_mock()
-        with patch("agents.text.structured", side_effect=self.scope_reply) as model:
+        with patch("backend.verification.agents.text.structured", side_effect=self.scope_reply) as model:
             retried = self.verify_revenue(records, reporter)
             self.assertEqual(retried["verdict"], "SUPPORTED", retried["reason"])
             self.assertEqual(reporter.footnote_state["plan"]["status"], "answered")
@@ -313,10 +313,21 @@ class WorkflowComparisonTests(unittest.TestCase):
             model.assert_called_once()
         self.pipeline["embed_query"].assert_not_called()
 
+    def test_page_context_pointer_for_another_table_cannot_supply_scope(self):
+        records = self.footnote_case("Includes all consolidated subsidiaries.", marker="[1]", note_page=2)
+        records[0]["page_context"] = "See Note 1 on page 2 for Table 3."
+        records[1]["content"] = "Table 2, Note 1: Includes all consolidated subsidiaries."
+        with patch("backend.verification.agents.text.structured", side_effect=self.scope_reply) as model:
+            result = self.verify_sources(records, metric="consolidated revenue",
+                                         claimed_literal="USD 150 million", unit="amount")
+        self.assertEqual(result["verdict"], "UNKNOWN", result["reason"])
+        self.assertIsNone(result["footnote_checks"][0]["note_id"])
+        model.assert_not_called()
+
     def test_owned_note_refers_to_another_page(self):
         records = self.footnote_case("See Note 3 on page 4.")
         records.append(dict(records[1], id="target", page=4, content="Note 3: Retail segment only."))
-        with patch("agents.text.structured", side_effect=self.scope_reply) as model:
+        with patch("backend.verification.agents.text.structured", side_effect=self.scope_reply) as model:
             result = self.verify_revenue(records)
         self.assertEqual(result["verdict"], "UNKNOWN", result["reason"])
         self.assertEqual(set(result["evidence_ids"]), {f"{DOC}::table", f"{DOC}::note", f"{DOC}::target"})
@@ -395,6 +406,26 @@ class WorkflowComparisonTests(unittest.TestCase):
         self.assertIsNone(result["source_resolution"]["preferred"])
         self.assertEqual(set(result["evidence_ids"]), {f"{DOC}::table", f"{DOC}::chart"})
 
+    def test_unrelated_segment_mention_cannot_exclude_an_opposing_chart(self):
+        records = source_records(120, 100, None)
+        records[1]["caption"] = "Includes retail and wholesale customers."
+
+        def label_reply(schema, prompt, **kwargs):
+            response = self.read_labels(schema, prompt, **kwargs)
+            for packet, reading in zip(json.loads(prompt)["findings"], response.readings):
+                if packet["kind"] == "chart":
+                    reading.scope = "different"
+                    reading.scope_quote = "retail"
+            return response
+
+        self.label_model.side_effect = label_reply
+        result = self.verify_sources(records)
+        self.assertEqual(result["verdict"], "UNKNOWN", result.get("reason"))
+        resolution = result["source_resolution"]
+        self.assertIsNone(resolution["preferred"])
+        self.assertEqual(next(r["scope"] for r in resolution["findings"] if r["kind"] == "chart"), "uncertain")
+        self.assertEqual(set(result["evidence_ids"]), {f"{DOC}::table", f"{DOC}::chart"})
+
     def test_latest_reported_year(self):
         results = self.compare("Latest year on chart", RELATIVE, (None, 120, None), "chart",
                                ("SUPPORTED", "UNKNOWN", "SUPPORTED"))
@@ -442,7 +473,7 @@ class WorkflowComparisonTests(unittest.TestCase):
         key = f"{DOC}::note"
         citation = {"evidence_id": key, "quote": sentence}
         quote = SimpleNamespace(**citation, model_dump=lambda **kwargs: citation)
-        with patch("agents.text.structured", return_value=SimpleNamespace(
+        with patch("backend.verification.agents.text.structured", return_value=SimpleNamespace(
                 verdict="SUPPORTED", confidence=0.9, reason="The footnote confirms the opening.",
                 evidence_ids=[key], quotes=[quote])) as model:
             result = self.pipeline["_verify_one"](claim, [DOC], prepared={"workflow": "hybrid"})

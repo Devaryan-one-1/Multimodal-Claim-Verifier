@@ -10,7 +10,7 @@ from dotenv import load_dotenv
 PROJECT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(PROJECT / "app"))
 load_dotenv(PROJECT / ".env", override=False)
-from pilot.store import db, initialize, principal, uid
+from backend.storage.store import db, initialize, principal, uid
 
 
 def main():

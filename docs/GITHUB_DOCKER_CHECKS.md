@@ -4,12 +4,16 @@ The `Docker checks` workflow runs `deploy/test-docker.ps1` on a fresh GitHub-hos
 Ubuntu runner. Docker Desktop and free space on your C: drive are not required.
 It builds the customer cloud image, performs its pip audit and Trivy OS/library
 scan, then runs the separate local-image native/UI/regression/persistence/restore
-fixtures. A vulnerability, unavailable scanner or failed test keeps the run red.
-Trivy scans all severity levels, including unfixed findings; no ignore file is used.
+fixtures. After those checks pass, Trivy also scans the exact local fixture image.
+Both reports include all severities and unfixed findings. Cloud findings block
+release. Local findings are informational. A scanner error or failed runtime
+check fails the workflow.
 
 The customer cloud runtime removes the pip installer after dependency/model setup
-and clears setuid/setgid bits from regular files under `/usr` (including mount,
-umount and su). Native checks verify that state and compare every installed
+and clears setuid/setgid bits from regular files under `/usr`. Both runtime
+images exclude `infocmp`. Their native smoke checks verify its absence and read
+256-color and cursor capabilities from the installed terminfo database.
+The cloud checks also compare every installed
 distribution with a fresh metadata-based dependency snapshot. The Python audit
 runs in its own virtual environment in the audit-only target; it never reinstalls
 pip in the shipped release. The separate local/migration image retains pip.
@@ -19,7 +23,8 @@ It uses generated fixture configuration only. No Supabase, OpenRouter, Google or
 Docker credentials are needed in GitHub Secrets. It does not upload customer data,
 publish container images, run model calls, deploy Vercel or start a live worker.
 The seven-day `docker-check-results` artifact contains RESULT/log/SARIF, full Trivy
-`image-audit.json`, and `runtime-inventory.json`. The inventory records package
+`image-audit.json` (cloud), `local-image-audit.json` (fixture), and
+`runtime-inventory.json` (cloud). The inventory records package
 provenance, selected program permissions/presence, pip's bundled components,
 SQLite build flags and the isolated test container's UID/capabilities. It uses
 standard library probes and an in-memory SQLite database; it does not import the

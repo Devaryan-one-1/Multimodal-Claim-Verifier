@@ -1,7 +1,8 @@
 """Customer retry and diagnostics regressions; temporary data, no model requests."""
-from contextlib import ExitStack
+from contextlib import ExitStack, redirect_stderr, redirect_stdout
 import hashlib
 import importlib.util
+from io import StringIO
 import json
 import logging
 import os
@@ -15,8 +16,8 @@ from unittest.mock import MagicMock, patch
 
 APP = Path(__file__).resolve().parents[1] / "app"
 sys.path.insert(0, str(APP))
-from pilot import store
-from services import observability
+from backend.storage import store
+from backend.services import observability
 
 
 def load_module(stack, name, path):
@@ -43,14 +44,14 @@ def load_gateway(stack):
     pydantic.BaseModel = object
     jsonschema = types.ModuleType("jsonschema")
     jsonschema.Draft202012Validator = MagicMock()
-    runtime = types.ModuleType("services.runtime")
+    runtime = types.ModuleType("backend.services.runtime")
     runtime.write = MagicMock()
     stack.enter_context(patch.dict(sys.modules, {
         "httpx": httpx, "google": google, "google.genai": genai,
         "google.genai.types": genai.types, "pydantic": pydantic,
-        "jsonschema": jsonschema, "services.runtime": runtime,
+        "jsonschema": jsonschema, "backend.services.runtime": runtime,
     }))
-    gateway = load_module(stack, "services.model_gateway", APP / "services/model_gateway.py")
+    gateway = load_module(stack, "backend.services.model_gateway", APP / "backend/services/model_gateway.py")
     gateway.configure(gateway.ModelConfig(
         provider="openrouter", text_model="vendor/text-model", vision_model="vendor/vision-model",
         draft_model="vendor/text-model", text_fallbacks=("vendor/backup",), allow_fallbacks=True,
@@ -169,16 +170,16 @@ class CustomerWorkerTests(unittest.TestCase):
                       (self.doc, self.access.workspace, "fixture.pdf", self.sha, "ready", time.time()))
             c.execute("INSERT INTO jobs(id,workspace,principal,kind,payload,status,stage,attempts,created,updated,run_token,checkpoint) VALUES(?,?,?,?,?,'running','Fixture',2,?,?,?,?)",
                       (self.job, self.access.workspace, self.access.principal, "verify", json.dumps(payload), time.time(), time.time(), self.token, json.dumps(checkpoint)))
-        parser = types.ModuleType("verification.claim_parser")
+        parser = types.ModuleType("backend.verification.claim_parser")
         parser.parse_claims = MagicMock(return_value=[{"claim_text": "fixture", "operation": "level"}])
-        verifier = types.ModuleType("pipelines.verification_pipeline")
+        verifier = types.ModuleType("backend.verification.pipeline")
         verifier._verify_one = MagicMock(return_value={"status": "complete", "verdict": "SUPPORTED"})
         self.parser, self.verifier = parser.parse_claims, verifier._verify_one
         self.prepared = {"documents": [], "evidence": [{"id": "saved-fixture-source"}]}
         verifier.prepare_verification = MagicMock(side_effect=lambda text, documents, reporter: (self.parser(text), self.prepared))
         self.prepare = verifier.prepare_verification
         self.stack.enter_context(patch.dict(sys.modules, {
-            "verification.claim_parser": parser, "pipelines.verification_pipeline": verifier,
+            "backend.verification.claim_parser": parser, "backend.verification.pipeline": verifier,
         }))
 
     def run_job(self):
@@ -188,6 +189,36 @@ class CustomerWorkerTests(unittest.TestCase):
         row["result"] = json.loads(row["result"])
         row["checkpoint"] = json.loads(row["checkpoint"])
         return row
+
+    def test_worker_interpretation_does_not_emit_claim_values_or_source_periods(self):
+        literal = "USD 987.654321 million"
+        date = "December 29, 2025"
+        original = f"Fixture revenue was {literal} in the fiscal year ended {date}."
+        with store.db() as connection:
+            row = connection.execute("SELECT payload FROM jobs WHERE id=?", (self.job,)).fetchone()
+            payload = dict(json.loads(row["payload"]), claim=original)
+            connection.execute("UPDATE jobs SET payload=? WHERE id=?", (json.dumps(payload), self.job))
+
+        unused_for_text = types.SimpleNamespace(_mapping=MagicMock(), _chart_period=MagicMock())
+        with patch.dict(sys.modules, {"backend.verification.grounded_numeric": unused_for_text}):
+            interpreter = load_module(self.stack, "_worker_interpreter", APP / "backend/verification/evidence_interpreter.py")
+        evidence = [{"id": "fixture-text", "document_id": self.doc, "type": "text", "content": original}]
+        record = interpreter.candidate(evidence[0])
+        period = next(iter(record["periods"]))
+        atom = dict(metric="revenue", denominator_metric=None, literal=literal, operation="level", unit="amount",
+                    start=None, end=period, sources=["fixture-text"], direction="flat", comparison="equal",
+                    negated=False, approximate=False)
+        response = types.SimpleNamespace(data=dict(status="ready", atoms=[atom], clarification=None, options=[]))
+        self.prepare.side_effect = lambda claim, *_: (interpreter.interpret_claims(claim, evidence)["claims"], self.prepared)
+        output = StringIO()
+        with patch.object(interpreter, "structured", return_value=response), redirect_stdout(output), redirect_stderr(output):
+            row = self.run_job()
+
+        self.assertEqual(row["status"], "complete")
+        self.assertEqual(row["checkpoint"]["parsed"][0]["claimed_literal"], literal)
+        diagnostics = output.getvalue() + repr(self.events.mock_calls)
+        self.assertNotIn(literal, diagnostics)
+        self.assertNotIn(date, diagnostics)
 
     def update_checkpoint(self, **updates):
         with store.db() as c:
@@ -214,7 +245,7 @@ class CustomerWorkerTests(unittest.TestCase):
         self.parser.assert_not_called()
 
     def test_missing_customer_key_pauses_without_using_server_credentials(self):
-        from pilot.model_connections import ModelConnectionError
+        from backend.accounts.model_connections import ModelConnectionError
         self.credentials.side_effect = ModelConnectionError("Connect your own OpenRouter key.")
         with patch.dict(os.environ, {"OPENROUTER_API_KEY": "sk-server-fixture"}):
             result = self.run_job()
@@ -337,7 +368,7 @@ class CustomerWorkerTests(unittest.TestCase):
             payload = json.loads(c.execute("SELECT payload FROM jobs WHERE id=?", (self.job,)).fetchone()[0])
             payload["openrouter"] = binding
             c.execute("UPDATE jobs SET updated=updated-66,payload=? WHERE id=?", (json.dumps(payload), self.job))
-        with patch("pilot.model_connections.snapshot", return_value=binding):
+        with patch("backend.accounts.model_connections.snapshot", return_value=binding):
             store.resume(self.access, self.job)
         with store.db() as c:
             c.execute("UPDATE jobs SET status='running' WHERE id=?", (self.job,))
@@ -371,7 +402,7 @@ class CustomerWorkerTests(unittest.TestCase):
         payload = dict(json.loads(row['payload']), openrouter=binding)
         with store.db() as c:
             c.execute('UPDATE jobs SET payload=? WHERE id=?', (json.dumps(payload), self.job))
-        with patch('pilot.model_connections.snapshot', return_value=binding):
+        with patch('backend.accounts.model_connections.snapshot', return_value=binding):
             store.resume(self.access, self.job)
         old_token, self.token = self.token, 'e' * 32
         with store.db() as c:
@@ -401,7 +432,7 @@ class CustomerWorkerTests(unittest.TestCase):
             payload = json.loads(c.execute("SELECT payload FROM jobs WHERE id=?", (self.job,)).fetchone()[0])
             payload["openrouter"] = binding
             c.execute("UPDATE jobs SET payload=? WHERE id=?", (json.dumps(payload), self.job))
-        with patch("pilot.model_connections.snapshot", return_value=binding):
+        with patch("backend.accounts.model_connections.snapshot", return_value=binding):
             store.resume(self.access, self.job)
         self.assertEqual(store.get_job(self.access, self.job)["status"], "queued")
         # Simulate the supervisor claiming this queued attempt; execute the real task.

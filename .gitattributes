@@ -1,4 +1,5 @@
 deploy/*.sh text eol=lf
+deploy/sqlite-backports/*.patch text eol=lf
 deploy/*.yaml text eol=lf
 deploy/systemd/* text eol=lf
 Dockerfile text eol=lf

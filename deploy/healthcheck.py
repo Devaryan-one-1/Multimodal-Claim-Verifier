@@ -17,7 +17,7 @@ def healthy(role):
             return False
         if os.environ.get("CUSTOMER_STORAGE", "local").lower() == "supabase":
             sys.path.insert(0, str(Path(__file__).resolve().parents[1]/"app"))
-            from pilot.cloud_db import db, worker_heartbeat_age
+            from backend.storage.cloud_db import db, worker_heartbeat_age
             with db() as c:
                 age = worker_heartbeat_age(c)
                 return age is not None and 0 <= age < 15

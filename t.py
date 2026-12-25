@@ -729,23 +729,23 @@ import sys
 
 import os
 
-sys.path.insert(0, os.path.join("app","reasoning"))
-sys.path.insert(0, os.path.join("app","extraction"))
-from app.reasoning.llm_client import get_llm_client
-from app.reasoning.prompts import GROUNDING_SYSTEM_PROMPT
+sys.path.insert(0, os.path.join("app","backend","reasoning"))
+sys.path.insert(0, os.path.join("app","backend","documents","extraction"))
+from app.backend.reasoning.llm_client import get_llm_client
+from app.backend.reasoning.prompts import GROUNDING_SYSTEM_PROMPT
 
-from app.extraction.image_renderer import render_pages
-from app.extraction.ocr import (
+from app.backend.documents.extraction.image_renderer import render_pages
+from app.backend.documents.extraction.ocr import (
     check_ocr_backends,
     find_weak_text_pages,
     ocr_page,
 )
-from app.extraction.chart_detector import detect_charts
+from app.backend.documents.extraction.chart_detector import detect_charts
 import json
 from pathlib import Path
 import pymupdf
 
-from app.reasoning.vision_client import (
+from app.backend.reasoning.vision_client import (
     analyze_chart,
 )
 

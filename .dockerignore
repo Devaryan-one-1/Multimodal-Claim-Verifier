@@ -8,9 +8,12 @@
 app/main.py
 app/*preview.py
 app/pages/**
-app/ui/**
-!app/ui/calculation.py
-!app/ui/claim_interpretation.py
+app/backend/evaluation/**
+!app/backend/evaluation/benchmark.py
+app/frontend/internal/**
+app/frontend/shared/**
+!app/frontend/shared/calculation.py
+!app/frontend/shared/claim_interpretation.py
 !scripts/
 !scripts/backup_restore.py
 !scripts/dependency_audit.py
@@ -19,5 +22,9 @@ app/ui/**
 !scripts/beta_status.py
 !deploy/
 !deploy/*.py
+!deploy/build-openssl.sh
+!deploy/build-sqlite.sh
+!deploy/sqlite-backports/
+!deploy/sqlite-backports/*.patch
 !supabase/
 !supabase/storage_schema.sql

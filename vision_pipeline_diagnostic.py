@@ -97,7 +97,7 @@ def run_diagnostics(
 
     # 1. Import production module
     try:
-        import app.reasoning.vision_client as vc
+        import app.backend.reasoning.vision_client as vc
         check(PASS, "Import app.reasoning.vision_client")
     except Exception as exc:
         check(FAIL, "Import app.reasoning.vision_client", repr(exc))

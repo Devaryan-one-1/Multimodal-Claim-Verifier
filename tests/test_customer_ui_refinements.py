@@ -7,7 +7,7 @@ import unittest
 from unittest.mock import MagicMock, patch
 
 from test_customer_beta import APP, StreamlitFixture, RerunPage, load_module
-from pilot import store
+from backend.storage import store
 
 
 class CustomerInterfaceTests(unittest.TestCase):
@@ -19,7 +19,7 @@ class CustomerInterfaceTests(unittest.TestCase):
         pil.Image, pil.ImageDraw = MagicMock(), MagicMock()
         self.stack.enter_context(patch.dict("sys.modules", {
             "streamlit": self.st, "pymupdf": types.ModuleType("pymupdf"), "PIL": pil}))
-        self.ui = load_module(self.stack, "_customer_ui_refinements", APP / "pilot/ui.py")
+        self.ui = load_module(self.stack, "_customer_ui_refinements", APP / "frontend/customer/ui.py")
         self.access = store.Access("owner", "a"*32, time.time()+300)
         self.st.session_state.customer_identity = self.access.principal
         self.saved = {"version": "saved-version", "models": {"text_model": "vendor/saved", "vision_model": "vendor/vision"}}

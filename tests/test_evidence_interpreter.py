@@ -1,9 +1,11 @@
 """Production interpretation adapter and real source arithmetic; no paid/API calls."""
 import ast
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import redirect_stderr, redirect_stdout
 from contextvars import copy_context
 from threading import Barrier
 import copy
+from io import StringIO
 import json
 import re
 import time
@@ -16,9 +18,9 @@ from unittest.mock import patch, MagicMock
 
 import test_claim_parser as parser_fixture
 import test_source_selection as source_fixture
-from services.verification_errors import ParseValidationError
-from services.verification_errors import VerificationFailure, quota_pause
-from verification.evidence_context import enrich_candidate
+from backend.services.verification_errors import ParseValidationError
+from backend.services.verification_errors import VerificationFailure, quota_pause
+from backend.verification.evidence_context import enrich_candidate
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -29,9 +31,9 @@ class EvidenceInterpreterTests(unittest.TestCase):
         self.fixture.setUp()
         self.addCleanup(self.fixture.doCleanups)
         self.numeric = self.fixture.numeric
-        self.fixture.stack.enter_context(patch.dict('sys.modules', {'verification.grounded_numeric': self.numeric}))
-        self.module = parser_fixture.load_module(self.fixture.stack, 'verification.evidence_interpreter',
-                                                 ROOT / 'app/verification/evidence_interpreter.py')
+        self.fixture.stack.enter_context(patch.dict('sys.modules', {'backend.verification.grounded_numeric': self.numeric}))
+        self.module = parser_fixture.load_module(self.fixture.stack, 'backend.verification.evidence_interpreter',
+                                                 ROOT / 'app/backend/verification/evidence_interpreter.py')
         self.evidence = self.fixture.table()
         self.evidence.update(company='Apple', title='Balance sheet',
                              rows=[['Inventories', '970', '500']], row_units=['$ millions'])
@@ -68,6 +70,15 @@ class EvidenceInterpreterTests(unittest.TestCase):
         self.assertIsNotNone(comparison, reason)
         self.assertEqual(comparison['claimed'], 18)
         self.assertEqual(comparison['verdict'], 'CONTRADICTED')
+
+    def test_interpretation_does_not_print_claim_values_or_source_periods(self):
+        literal = '93.98765%'
+        output = StringIO()
+        with redirect_stdout(output), redirect_stderr(output):
+            parsed = self.adapt(self.response(self.atom(literal=literal)), self.text.replace('94%', literal))
+        self.assertEqual(parsed['claims'][0]['claimed_literal'], literal)
+        self.assertEqual(parsed['claims'][0]['inferred_periods']['new']['date'], '2026-06-27')
+        self.assertEqual(output.getvalue(), '')
 
     def test_half_is_preserved_and_normalized_only_at_calculation(self):
         self.evidence['rows'][0][1] = '750'
@@ -225,7 +236,7 @@ class EvidenceInterpreterTests(unittest.TestCase):
                 self.assertEqual(adapted['status'], response['status'])
 
     def pipeline(self):
-        tree = ast.parse((ROOT / 'app/pipelines/verification_pipeline.py').read_text(encoding='utf-8'))
+        tree = ast.parse((ROOT / 'app/backend/verification/pipeline.py').read_text(encoding='utf-8'))
         nodes = [n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name in
                  {'prepare_verification', '_verify_one', '_initial_verification_result', '_bound_sources',
                   '_review_modalities', '_retrieve_modalities', '_rank_modality', '_check_modality',
@@ -235,7 +246,7 @@ class EvidenceInterpreterTests(unittest.TestCase):
         self.storage = MagicMock(return_value={'evidence': [self.source]})
         self.search = MagicMock(return_value={'text': [], 'chart': [], 'table': [
             dict(document_id=self.document['document_id'], source_evidence_id=self.source['id'])]})
-        gateway = sys.modules['services.model_gateway']
+        gateway = sys.modules['backend.services.model_gateway']
         gateway.config = lambda: types.SimpleNamespace(provider='openrouter')
         claim = self.adapt()['claims'][0]
         for field in ('meaning_source_ids', 'interpretation_method', 'resolved_periods', 'inferred_periods'):
@@ -289,7 +300,7 @@ class EvidenceInterpreterTests(unittest.TestCase):
 
     def test_table_and_chart_independently_check_the_same_customer_count(self):
         ns = self.pipeline()
-        self.fixture.stack.enter_context(patch.object(sys.modules['services.model_gateway'],
+        self.fixture.stack.enter_context(patch.object(sys.modules['backend.services.model_gateway'],
                                                      'CHART_EXTRACTION_MODEL', 'fixture/vision', create=True))
         doc = self.document['document_id']
         table = dict(id='table', type='table', page=1, title='Annual customer count',

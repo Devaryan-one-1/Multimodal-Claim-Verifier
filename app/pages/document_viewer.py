@@ -2,9 +2,9 @@ from __future__ import annotations
 
 import streamlit as st
 
-from extraction.image_renderer import render_page
-from ui.document_viewer import render_document_viewer
-from ui.sidebar import apply_theme
+from backend.documents.extraction.image_renderer import render_page
+from frontend.internal.document_viewer import render_document_viewer
+from frontend.internal.sidebar import apply_theme
 
 
 st.set_page_config(

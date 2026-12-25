@@ -16,13 +16,13 @@ APP = Path(__file__).resolve().parents[1] / "app"
 
 
 def load_visual(stack):
-    gateway = types.ModuleType("services.model_gateway")
+    gateway = types.ModuleType("backend.services.model_gateway")
     gateway.configuration_snapshot = lambda: {"vision": "fixture-vision"}
     gateway.model_name = lambda task="vision": "fixture-vision"
     gateway.structured = MagicMock(side_effect=AssertionError("Unexpected model call"))
     gateway.last_call = lambda: {"model": "fixture-vision"}
     gateway.cache_file = lambda doc, name, **kw: Path("cache")/doc/name
-    modules = {"pdfplumber": types.ModuleType("pdfplumber"), "services.model_gateway": gateway}
+    modules = {"pdfplumber": types.ModuleType("pdfplumber"), "backend.services.model_gateway": gateway}
     try:
         import pydantic
         if not hasattr(pydantic.BaseModel, "model_validate"):
@@ -42,8 +42,8 @@ def load_visual(stack):
     google.genai = genai
     stack.enter_context(patch.dict(sys.modules, {"dotenv": dotenv, "google": google,
                                                 "google.genai": genai, "google.genai.types": genai.types}))
-    financial.load_module(stack, "services.runtime", APP/"services/runtime.py")
-    visual = financial.load_module(stack, "_visual_tables_tests", APP/"extraction/visual_tables.py")
+    financial.load_module(stack, "backend.services.runtime", APP/"backend/services/runtime.py")
+    visual = financial.load_module(stack, "_visual_tables_tests", APP/"backend/documents/extraction/visual_tables.py")
     visual.pdfplumber.open = MagicMock()
     return visual
 
@@ -259,7 +259,7 @@ class VisualTableTests(unittest.TestCase):
         self.assertEqual(self.visual.structured.call_count, 2)
 
     def test_provider_failure_is_not_cached_as_an_empty_table(self):
-        from services.verification_errors import VerificationFailure
+        from backend.services.verification_errors import VerificationFailure
         image = Path("table.png")
         image.write_bytes(b"image-fixture")
         self.visual.structured = MagicMock(side_effect=VerificationFailure("Quota exceeded", stage="vision"))
@@ -280,9 +280,9 @@ class VisualTableTests(unittest.TestCase):
         self.assertEqual(self.visual.structured.call_count, 1)
 
     def test_visual_rows_remain_searchable_with_headers_units_and_source_addresses(self):
-        builder = financial.load_module(self.stack, "_visual_evidence_tests", APP/"extraction/build_evidence.py")
-        chunker = financial.load_module(self.stack, "_visual_chunk_tests", APP/"extraction/chunker.py")
-        self.stack.enter_context(patch.dict(sys.modules, {"extraction.build_evidence": builder}))
+        builder = financial.load_module(self.stack, "_visual_evidence_tests", APP/"backend/documents/extraction/build_evidence.py")
+        chunker = financial.load_module(self.stack, "_visual_chunk_tests", APP/"backend/documents/extraction/chunker.py")
+        self.stack.enter_context(patch.dict(sys.modules, {"backend.documents.extraction.build_evidence": builder}))
         table = self.normalize()
         table["rows"] *= 25
         folder = Path("data/processed/apple")
@@ -297,7 +297,7 @@ class VisualTableTests(unittest.TestCase):
         self.assertIn("Inventories", " ".join(c["text"] for c in chunks))
 
     def test_graph_chunks_use_only_explicit_labels(self):
-        chunker = financial.load_module(self.stack, "_visual_graph_chunk_tests", APP/"extraction/chunker.py")
+        chunker = financial.load_module(self.stack, "_visual_graph_chunk_tests", APP/"backend/documents/extraction/chunker.py")
         chart = {"type": "chart", "title": "Revenue", "unit": "$ millions", "facts": [
             {"metric": "Revenue", "period": "2026", "value": 20, "value_source": "explicit_label"},
             {"metric": "Revenue", "period": "2025", "value": 17.36, "value_source": "estimated"}]}
@@ -306,14 +306,14 @@ class VisualTableTests(unittest.TestCase):
         self.assertNotIn("17.36", text)
 
     def test_deleting_a_document_removes_its_table_crops_and_cache_only(self):
-        embeddings = types.ModuleType("retrieval.embeddings")
+        embeddings = types.ModuleType("backend.retrieval.embeddings")
         collection = MagicMock()
         collection.get.return_value = {"ids": []}
         embeddings.collection = lambda: collection
-        vectors = types.ModuleType("retrieval.vector_store")
+        vectors = types.ModuleType("backend.retrieval.vector_store")
         vectors._bm25_cache = {}
-        self.stack.enter_context(patch.dict(sys.modules, {"retrieval.embeddings": embeddings, "retrieval.vector_store": vectors}))
-        documents = financial.load_module(self.stack, "_visual_delete_tests", APP/"services/documents.py")
+        self.stack.enter_context(patch.dict(sys.modules, {"backend.retrieval.embeddings": embeddings, "backend.retrieval.vector_store": vectors}))
+        documents = financial.load_module(self.stack, "_visual_delete_tests", APP/"backend/services/documents.py")
         for directory in ("table_images", "model_cache"):
             for doc in ("selected", "other"):
                 folder = Path("data")/directory/doc
@@ -426,7 +426,7 @@ class VisualRefreshTests(unittest.TestCase):
     def setUp(self):
         access_tests.CustomerAccessTests.setUp(self)
         self.addCleanup(access_tests.CustomerAccessTests.tearDown, self)
-        self.snapshot = patch("pilot.model_connections.snapshot", return_value={"connection_id": "fixture-owned-connection"}).start()
+        self.snapshot = patch("backend.accounts.model_connections.snapshot", return_value={"connection_id": "fixture-owned-connection"}).start()
         self.addCleanup(patch.stopall)
 
     def test_refresh_queues_only_selected_document_with_owned_connection_and_preserves_reviews(self):
@@ -478,7 +478,7 @@ class VisualRefreshUITests(unittest.TestCase):
         pil.Image, pil.ImageDraw = MagicMock(), MagicMock()
         self.stack.enter_context(patch.dict(sys.modules, {"streamlit": self.st, "PIL": pil,
                                                           "pymupdf": types.ModuleType("pymupdf")}))
-        self.ui = beta.load_module(self.stack, "_visual_refresh_ui", APP/"pilot/ui.py")
+        self.ui = beta.load_module(self.stack, "_visual_refresh_ui", APP/"frontend/customer/ui.py")
         with access_tests.store.db() as c:
             c.execute("INSERT INTO documents(id,workspace,name,sha,status,created) VALUES(?,?,?,?,?,?)",
                       ("b"*32, self.access.workspace, "Apple.pdf", "fixture-hash", "ready", 1))

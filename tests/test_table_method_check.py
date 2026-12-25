@@ -107,7 +107,7 @@ class TableMethodChecks(unittest.TestCase):
         helpers = types.SimpleNamespace(_clean_table=lambda rows: rows, _header_block_above=lambda *args: "In millions 2026 2025",
                     _parse_periods=lambda *args: ([2026, 2025], [], [{"col": 1, "year": 2026}, {"col": 2, "year": 2025}]))
         with tempfile.TemporaryDirectory() as folder, patch.dict(sys.modules, {
-                "pdfplumber": pdfplumber, "extraction.table_extractor": helpers}):
+                "pdfplumber": pdfplumber, "backend.documents.extraction.table_extractor": helpers}):
             tables, images, detection = checker.extract("fixture.pdf", [1], Path(folder), True, "lines")
             page.crop.assert_called_once_with((18, 30, 592, 706))
             self.assertEqual(len(tables), 1)

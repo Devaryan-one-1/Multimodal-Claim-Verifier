@@ -9,9 +9,9 @@ import unittest
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "app"))
-from pilot import store
-from pilot.exports import safe_cell
-from pilot.benchmark import score
+from backend.storage import store
+from backend.reviews.exports import safe_cell
+from backend.evaluation.benchmark import score
 
 
 class CustomerAccessTests(unittest.TestCase):

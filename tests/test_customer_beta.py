@@ -15,8 +15,8 @@ from unittest.mock import MagicMock, patch
 
 APP = Path(__file__).resolve().parents[1] / "app"
 sys.path.insert(0, str(APP))
-from pilot import store
-from pilot.exports import exports
+from backend.storage import store
+from backend.reviews.exports import exports
 
 
 class StopPage(BaseException):
@@ -131,7 +131,7 @@ class CustomerAuthTests(unittest.TestCase):
             "SUPABASE_URL": "https://fixture.supabase.co",
             "SUPABASE_PUBLISHABLE_KEY": "sb_publishable_fixture", "SUPABASE_ENABLE_SIGNUP": "true",
         }))
-        self.auth = load_module(self.stack, "_customer_auth_beta", APP / "pilot/auth.py")
+        self.auth = load_module(self.stack, "_customer_auth_beta", APP / "frontend/customer/auth.py")
         self.memberships = self.stack.enter_context(patch.object(
             self.auth, "memberships", return_value=[{"id": "a" * 32, "name": "Fixture workspace"}]))
         self.session = types.SimpleNamespace(access_token="rotated-access", refresh_token="rotated-refresh",
@@ -262,16 +262,16 @@ class CustomerReviewScreenTests(unittest.TestCase):
         self.st = StreamlitFixture()
         pil = types.ModuleType("PIL")
         pil.Image, pil.ImageDraw = MagicMock(), MagicMock()
-        calculation = types.ModuleType("ui.calculation")
+        calculation = types.ModuleType("frontend.shared.calculation")
         self.stack.enter_context(patch.dict(sys.modules, {
             "streamlit": self.st, "pymupdf": types.ModuleType("pymupdf"), "PIL": pil,
-            "ui.calculation": calculation,
+            "frontend.shared.calculation": calculation,
         }))
-        renderer = load_module(self.stack, "_customer_calculation_beta", APP / "ui/calculation.py")
+        renderer = load_module(self.stack, "_customer_calculation_beta", APP / "frontend/shared/calculation.py")
         calculation.comparison_summary = renderer.comparison_summary
         calculation.render_calculation = MagicMock(wraps=renderer.render_calculation)
         self.calculation = calculation.render_calculation
-        self.ui = load_module(self.stack, "_customer_ui_beta", APP / "pilot/ui.py")
+        self.ui = load_module(self.stack, "_customer_ui_beta", APP / "frontend/customer/ui.py")
         self.real_viewer = self.ui.viewer
         self.stack.enter_context(patch.object(self.ui, "viewer"))
         self.stack.enter_context(patch.object(self.ui, "exports", return_value=("csv", "html", "json")))

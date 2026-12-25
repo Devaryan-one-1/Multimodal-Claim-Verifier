@@ -16,7 +16,7 @@ import time
 
 PROJECT = Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(PROJECT/"app"))
-from pilot import cloud_db, cloud_files
+from backend.storage import cloud_db, cloud_files
 
 TABLES = ("workspaces","members","documents","jobs","decisions","decision_events","worker_status","model_connections")
 PATH_FIELDS = {"pdf_path","image_path","page_image_path","source_path"}
@@ -212,7 +212,7 @@ def exported_vectors(index, collection_name, document_ids):
 
 
 def _validate_source(rows,source):
-    from pilot.store import uid
+    from backend.storage.store import uid
     for workspace in rows["workspaces"]:
         uid(workspace["id"])
     if any(row["status"] == "running" for row in rows["jobs"]):
@@ -252,7 +252,7 @@ def migrate(source, *, services_stopped=False, report=None):
     update("private_bucket")
     cloud_files.storage()  # Verify bucket privacy before any database copy.
     import os
-    from retrieval.cloud_vectors import vector_literal
+    from backend.retrieval.cloud_vectors import vector_literal
     model=os.getenv("GEMINI_EMBEDDING_MODEL","gemini-embedding-001")
     dimensions=int(os.getenv("GEMINI_EMBEDDING_DIMENSIONS","768"))
     if dimensions != 768:

@@ -13,9 +13,9 @@ from PIL import Image, ImageDraw, ImageFont
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "app"))
 
-from agents.chart import CHART_MODEL, extract_chart_evidence, select_chart_operands
-from reasoning.vision_client import RawChartExtraction
-from services import model_gateway as gateway
+from backend.verification.agents.chart import CHART_MODEL, extract_chart_evidence, select_chart_operands
+from backend.reasoning.vision_client import RawChartExtraction
+from backend.services import model_gateway as gateway
 
 
 CLAIM = {

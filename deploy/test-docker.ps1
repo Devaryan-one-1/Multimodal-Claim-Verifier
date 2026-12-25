@@ -65,10 +65,14 @@ function Invoke-Compose {
 }
 
 function Invoke-ImageAudit {
+    param([string]$TargetImage, [switch]$LocalFixture)
     if ($ImageScanner -eq 'trivy') {
         # Public, version-pinned scanner: no Docker Hub account or customer keys.
         # The socket/report mounts are for the hosted Linux runner only.
         $scannerFailure = $null
+        $report = if ($LocalFixture) { 'local-image-audit.json' } else { 'image-audit.json' }
+        # The local fixture report is informational. The cloud scan gates release.
+        $findingsExitCode = if ($LocalFixture) { '0' } else { '1' }
         try {
             Invoke-Docker -DockerArgs @('run', '--rm',
                 '--security-opt', 'no-new-privileges:true',
@@ -76,10 +80,20 @@ function Invoke-ImageAudit {
                 '--mount', ('type=bind,source=' + $record + ',target=/reports'),
                 'ghcr.io/aquasecurity/trivy:0.76.2', 'image', '--image-src', 'docker',
                 '--scanners', 'vuln', '--pkg-types', 'os,library', '--disable-telemetry',
-                '--exit-code', '1', '--ignorefile', '/dev/null', '--format', 'json', '--list-all-pkgs',
-                '--output', '/reports/image-audit.json', $image)
+                '--exit-code', $findingsExitCode, '--ignorefile', '/dev/null', '--format', 'json', '--list-all-pkgs',
+                '--output', "/reports/$report", $TargetImage)
         } catch { $scannerFailure = $_ }
-        if (Test-Path -LiteralPath (Join-Path $record 'image-audit.json')) {
+        if (Test-Path -LiteralPath (Join-Path $record $report)) {
+            $scan = Get-Content -Raw -LiteralPath (Join-Path $record $report) | ConvertFrom-Json
+            $findings = @(foreach ($result in $scan.Results) {
+                if ($result.PSObject.Properties['Vulnerabilities']) { $result.Vulnerabilities }
+            })
+            $ncurses = @($findings | Where-Object VulnerabilityID -eq 'CVE-2025-69720')
+            Write-Host "$report image=$($scan.Metadata.ImageID) findings=$($findings.Count) ncurses=$($ncurses.Count)"
+            if ($LocalFixture) {
+                if ($null -ne $scannerFailure) { throw $scannerFailure }
+                return
+            }
             # Conversion still runs for a completed scan that found vulnerabilities.
             # Its success never clears the original scanner's failure status.
             Invoke-Docker -DockerArgs @('run', '--rm', '--network', 'none',
@@ -94,7 +108,7 @@ function Invoke-ImageAudit {
         if ($null -ne $scannerFailure) { throw $scannerFailure }
     } else {
         Invoke-Docker -DockerArgs @('scout', 'cves', '--exit-code', '--format', 'sarif',
-            '--output', (Join-Path $record 'image-audit.sarif.json'), "local://$image")
+            '--output', (Join-Path $record 'image-audit.sarif.json'), "local://$TargetImage")
     }
 }
 
@@ -151,7 +165,7 @@ try {
     }
 
     try {
-        Invoke-ImageAudit
+        Invoke-ImageAudit -TargetImage $image
         $passed.Add('Image and base-OS vulnerability scan passed')
     } catch {
         $imageAuditFailure = $_.Exception.Message
@@ -203,10 +217,10 @@ try {
     if ($health.StatusCode -ne 200) { throw 'Web health endpoint failed.' }
     $passed.Add('Web and single worker healthy under configured runtime restrictions')
 
-    $seed = "import sys; sys.path.insert(0,'/app/app'); from pilot import store; from pathlib import Path; (store.root()/'docker-persistence.txt').write_text('fixture'); c=store.db(); conn=c.__enter__(); conn.execute('INSERT INTO workspaces VALUES(?,?)', ('a'*32,'Docker fixture')); c.__exit__(None,None,None); print('Fixture marker and workspace saved')"
+    $seed = "import sys; sys.path.insert(0,'/app/app'); from backend.storage import store; from pathlib import Path; (store.root()/'docker-persistence.txt').write_text('fixture'); c=store.db(); conn=c.__enter__(); conn.execute('INSERT INTO workspaces VALUES(?,?)', ('a'*32,'Docker fixture')); c.__exit__(None,None,None); print('Fixture marker and workspace saved')"
     Invoke-Compose -DockerArgs @('exec', '-T', 'web', 'python', '-B', '-c', $seed)
     Invoke-Compose -DockerArgs @('up', '-d', '--force-recreate', '--no-build', '--wait', '--wait-timeout', '120', 'web', 'worker')
-    $persist = "import sys; sys.path.insert(0,'/app/app'); from pilot import store; assert (store.root()/'docker-persistence.txt').read_text()=='fixture'; c=store.db(); conn=c.__enter__(); assert conn.execute('SELECT name FROM workspaces WHERE id=?', ('a'*32,)).fetchone()[0]=='Docker fixture'; c.__exit__(None,None,None); print('Data survived container recreation')"
+    $persist = "import sys; sys.path.insert(0,'/app/app'); from backend.storage import store; assert (store.root()/'docker-persistence.txt').read_text()=='fixture'; c=store.db(); conn=c.__enter__(); assert conn.execute('SELECT name FROM workspaces WHERE id=?', ('a'*32,)).fetchone()[0]=='Docker fixture'; c.__exit__(None,None,None); print('Data survived container recreation')"
     Invoke-Compose -DockerArgs @('exec', '-T', 'web', 'python', '-B', '-c', $persist)
     $passed.Add('Fixture file and SQLite state survived container recreation')
 
@@ -220,6 +234,10 @@ try {
     Invoke-Compose -DockerArgs @('run', '--rm', '--no-deps', '--entrypoint', 'python', 'backup', '-B', '-c', $restored)
     $passed.Add('Cold container backup, manifest verification and isolated restore passed')
     $runtimeCompleted = $true
+    if ($ImageScanner -eq 'trivy') {
+        Invoke-ImageAudit -TargetImage $fixtureImage -LocalFixture
+        $passed.Add('Local fixture Trivy report collected')
+    }
 } catch {
     $failure = $_.Exception.Message
     Write-Host "Docker check stopped: $failure" -ForegroundColor Red

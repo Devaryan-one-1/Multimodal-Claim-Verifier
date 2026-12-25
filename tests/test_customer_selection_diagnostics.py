@@ -6,10 +6,10 @@ from unittest.mock import MagicMock, patch
 import test_customer_beta as auth_fixtures
 import test_customer_ui_refinements as ui_fixtures
 from test_customer_beta import StopPage
-from pilot import store
-from pilot.selection_labels import resource_labels
-from services.failure_details import describe_failure
-from services.observability import model_call_summary
+from backend.storage import store
+from frontend.customer.selection_labels import resource_labels
+from backend.services.failure_details import describe_failure
+from backend.services.observability import model_call_summary
 
 
 def string_selector(original):

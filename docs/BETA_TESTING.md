@@ -1,6 +1,6 @@
 # Focused customer beta testing
 
-Use `app/customer_main.py` as the customer-facing front end. `app/main.py` is the private internal research/evaluation dashboard. The customer app starts its authenticated page, backed by `app/pilot/auth.py`, `app/pilot/ui.py` and the workspace store.
+Use `app/customer_main.py` as the customer-facing front end. `app/main.py` is the private internal research/evaluation dashboard. The customer app starts its authenticated page, backed by `app/frontend/customer/auth.py`, `app/frontend/customer/ui.py` and the workspace store.
 
 The single numbered work list is [BETA_TODO.md](BETA_TODO.md). Items 1, 2, 4 and 5 are user-reported working. Items 7 and 8 have been hardened and offline checked; their two-account/email browser acceptance is pending. All remaining interface and launch work stays on that list.
 
@@ -95,7 +95,7 @@ Mark each manual check **not run**, **pass**, **fail** or **deferred**, with a s
 
 Before beta invitations, resolve customer-access failures, wrongly SUPPORTED smoke cases, misleading completed statuses and lost saved data. Log the deferred table embedding issue explicitly. Current provider restrictions still determine whether customer documents may be sent to the selected endpoint.
 
-For a later held-out accuracy study, use the existing `app/pilot/benchmark.py` and human-labelled JSONL predictions described in [CUSTOMER_ACCEPTANCE.md](CUSTOMER_ACCEPTANCE.md). Keep that dataset separate from existing evaluation data and report completion coverage alongside verdict metrics.
+For a later held-out accuracy study, use the existing `app/backend/evaluation/benchmark.py` and human-labelled JSONL predictions described in [CUSTOMER_ACCEPTANCE.md](CUSTOMER_ACCEPTANCE.md). Keep that dataset separate from existing evaluation data and report completion coverage alongside verdict metrics.
 
 ## Earlier customer-screen verification: 2026-11-01
 

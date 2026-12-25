@@ -6,18 +6,18 @@ from pathlib import Path
 import streamlit as st
 from pypdf import PdfReader
 
-from extraction.image_renderer import render_page
+from backend.documents.extraction.image_renderer import render_page
 # from ui.claim_input import render_claim_input
-from ui.claim_input import render_claim_input
-from ui.document_viewer import go_to_page, render_document_viewer
-from ui.evidence import render_evidence
-from ui.sidebar import apply_theme, render_sidebar
-from ui.upload import render_upload
-from ui.verdict import render_verdicts
-from ui.evidence_panel import render_evidence_panel
-from ui.preview_evidence import actual_page_preview
-from ui.evaluation import render_evaluation_panel
-from ui.retrieval_evaluation import render_retrieval_evaluation
+from frontend.internal.claim_input import render_claim_input
+from frontend.internal.document_viewer import go_to_page, render_document_viewer
+from frontend.shared.evidence import render_evidence
+from frontend.internal.sidebar import apply_theme, render_sidebar
+from frontend.internal.upload import render_upload
+from frontend.internal.verdict import render_verdicts
+from frontend.internal.evidence_panel import render_evidence_panel
+from frontend.internal.preview_evidence import actual_page_preview
+from frontend.internal.evaluation import render_evaluation_panel
+from frontend.internal.retrieval_evaluation import render_retrieval_evaluation
 
 st.set_page_config(
     page_title="Multimodal Claim Verifier",

@@ -15,8 +15,8 @@ class TableAgentTests(unittest.TestCase):
         self.fixture.setUp()
         self.addCleanup(self.fixture.doCleanups)
         stack = self.fixture.stack
-        stack.enter_context(patch.dict(sys.modules, {"verification.grounded_numeric": self.fixture.numeric}))
-        self.agent = financial.load_module(stack, "_table_agent_test", financial.APP / "agents/table.py")
+        stack.enter_context(patch.dict(sys.modules, {"backend.verification.grounded_numeric": self.fixture.numeric}))
+        self.agent = financial.load_module(stack, "_table_agent_test", financial.APP / "backend/verification/agents/table.py")
         self.agent.structured = MagicMock(side_effect=AssertionError("Unexpected model call"))
 
     def test_wrong_amount_and_repeated_year_values_select_correct_column(self):
